@@ -13,12 +13,12 @@
 
 bump/set 会同步：
     - hachimi_ura_plugin/Cargo.toml         （权威源）
-    - README.md 的 `当前版本：**x.y.z**`     （人读入口）
+    - README.md 的 `当前版本：x.y.z` 标记行  （人读入口）
 
 check 会校验：
     1. Cargo.toml 版本符合 semver
     2. README 标记行与 Cargo.toml 一致
-    3. build.rs / workflow / unified 脚本里没有残留的版本字面量
+    3. build.rs / workflow / 构建链补丁里没有残留的版本字面量
     4. 若 HEAD 上有 v* tag，tag 必须等于 v<version>
 """
 
