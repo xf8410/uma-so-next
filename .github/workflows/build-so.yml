@@ -50,6 +50,10 @@ jobs:
           }
           fetch_pin https://github.com/umaai-project/umaai-matsuri.git vendor/matsuri "$MATSURI_REV"
           fetch_pin https://github.com/umaai-project/umaai-next.git vendor/matsuri/umaai_next "$UMAI_NEXT_REV"
+          echo "--- 内嵌资产指纹（对不上就说明 vendor 没换成锁定的那版）---"
+          sha256sum vendor/matsuri/data/matsuri_config.toml vendor/matsuri/data/ai_config.toml
+          echo "min_race_aptitude 行数: $(grep -c min_race_aptitude vendor/matsuri/data/matsuri_config.toml)"
+          echo "turf_short 行数: $(grep -c turf_short vendor/matsuri/data/ai_config.toml)"
           ls vendor/matsuri/umaai_next/crates; echo "---"; ls vendor/matsuri/crates; echo "---"; ls -la vendor/matsuri/data
       - name: vendor gamedata
         run: |
@@ -180,6 +184,10 @@ jobs:
           if [ "${{ inputs.with_matsuri }}" != "false" ] && [ "$SIZE" -lt 9000000 ]; then
             echo "::error::so 只有 $SIZE 字节"; exit 1
           fi
+          # 引擎指纹：0.3.0 的 matsuri_config 有 min_race_aptitude，旧版没有。
+          # 这条断言防的是"vendor 没换成功但构建照常绿"。
+          grep -aq "min_race_aptitude" "$SO" || { echo "::error::so 里没有 0.3.0 引擎配置（vendor 未生效？）"; exit 1; }
+          echo "ok: engine config 0.3.0 embedded"
           echo "verify passed: $SIZE bytes"
       - name: dump error to repo
         if: failure()
