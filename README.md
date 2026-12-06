@@ -2,6 +2,9 @@
 > 补入 `hlpatch@v3.28.2-recovery.3` 的 K 批次数据面（继承 / 因子 / 落盘 / 内省），
 > 编译验证通过后转私有。AI 侧由 omakase + `matsuri_bridge` 接管，不移植旧 AI 端点。
 >
+> **当前版本：3.31.0**。版本号只在 `hachimi_ura_plugin/Cargo.toml` 写一次，
+> 升版跑 `python3 tools/version.py bump minor`；CI 校验清单 / README / tag 三处一致。
+>
 > 新增内容：`hachimi_ura_plugin/src/k_batch.rs`（+5 个支撑模块）、`ci_patch41.py`（单点注入）。
 
 # uma-so
@@ -17,7 +20,7 @@ URA / Hachimi SO 插件的**公开源码唯一真源**与育成数据落库点�
 ## 目录
 
 ```
-hachimi_ura_plugin/     现役插件源码（基线 = 3.29.1 分支）
+hachimi_ura_plugin/     现役插件源码（3.31.0；基线 = uma-so v3.30.8）
 vendor/                 对照基线（3.28.16 全功能版 lib.rs，含未合并功能）
 docs/                   合并判读、清理记录、端点契约
 tools/                  导出/归档脚本与契约
@@ -26,13 +29,15 @@ data/distill/           蒸馏集（由 runs 汇总）
 .github/workflows/      合并线、数据汇总、构建
 ```
 
-## 版本线（收敛后只留三条）
+## 版本线
 
-| 线 | 源码 | 状态 |
-|---|---|---|
-| L1 `main-3.28` | `hachimi_ura_plugin/`（3.29.1 基线） | 可构建，已明文入库 |
-| L2 `feat-3.28.16` | `vendor/lib_3.28.16_reshooks.rs` | 剧本15 / 调试端点 / summary 落文件，待并入 L1 |
-| L3 `build-3.29.x` | **待回收** | 装机 3.29.8 / 本地 3.29.12 的源码不在公开仓任何分支，回收后覆盖 L1 |
+| 线 | 版本 | 内容 | 状态 |
+|---|---|---|---|
+| 合并线 `main` | **3.31.0** | v3.30.8 全量（184 路由）+ K 批次数据面（71 路由） | 当前构建线 |
+| 基线 | v3.30.8 | `uma-so` 主线，184 条路由 | 只读参照 |
+| 归档 | ≤ v3.30.7 | 历史发布 | 只留 tag |
+
+版本规则见 `docs/VERSIONING.md`：一处定义、一次升级、三处校验。
 
 ## 合并规则
 

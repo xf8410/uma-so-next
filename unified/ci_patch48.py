@@ -4,7 +4,7 @@
 
 ## 背景
 
-3.30.0 的 lib.rs 里 `LZ4_compress_default_ext` 字符串 0 命中 —— 它没有挂 LZ4。
+基线 lib.rs（3.30 系列）里 `LZ4_compress_default_ext` 字符串 0 命中 —— 它没有挂 LZ4。
 所以拿不到 src（170B 前缀 + msgpack），也就拿不到 A1/A4/UDID/random。
 
 本 patch 用现成的 `resolve_module_symbol("libnative.so", "LZ4_compress_default_ext")`

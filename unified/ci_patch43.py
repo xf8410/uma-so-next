@@ -10,10 +10,10 @@
 拆成两件正事：
 
 1. **版本三处对齐**（改一处就全变，不靠人记）：
-   - 外部：`Cargo.toml` → `version = "3.30.0"`
+   - 外部：`Cargo.toml` 的 `version`（全仓唯一来源）
    - 内置：`lib.rs` 的 `PLUGIN_VERSION = env!("CARGO_PKG_VERSION")` → `/health` 的 `"version"`
    - 构建：`build.rs` 注入 `URA_BUILD`（git 短 sha）→ 本补丁新增 `BUILD_ID` 常量
-   于是 `/health` 里能同时看到 `"version":"3.30.0","build":"<sha>"`。
+   于是 `/health` 里能同时看到 `"version":"<Cargo.toml 的值>","build":"<sha>"`。
 
 2. **功能自证**：新增 `/debug/unified`，一次把「这个 so 到底带了什么」吐出来：
    版本 / 构建 / 日志目录与计数 / selfcheck 摘要 / 最近 30 条日志。

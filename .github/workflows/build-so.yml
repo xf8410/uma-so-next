@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: version gate
+        run: python3 tools/version.py check
       - name: rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -139,6 +141,9 @@ jobs:
           SO=target/aarch64-linux-android/release/libhachimi_ura.so
           SIZE=$(stat -c%s "$SO")
           echo "so_size=$SIZE" | tee /tmp/size.txt
+          VER=$(python3 ../tools/version.py get)
+          grep -aq "$VER" "$SO" || { echo "::error::so 内没有清单版本 $VER"; exit 1; }
+          echo "ok: version $VER embedded"
           for k in api/ai/status api/ai/init api/ai/frame api/ai/decide api/ai/hooks \
                    api/ai/weights api/ai/tables api/ai/weightcalls api/ai/override \
                    api/ai/entry api/ai/matsuri api/ai/deck api/ai/deckraw \
@@ -192,7 +197,10 @@ jobs:
         run: |
           set -e
           cd hachimi_ura_plugin
-          VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)"
+          VER="$(python3 ../tools/version.py get)"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "${GITHUB_REF_NAME}" ]; then
+            test "v${VER}" = "${GITHUB_REF_NAME}" || { echo "::error::tag ${GITHUB_REF_NAME} 与版本 ${VER} 不一致"; exit 1; }
+          fi
           TAG="${{ inputs.with_matsuri == 'false' && 'builds-lite' || 'builds' }}"
           OUT="libhachimi_ura-${VER}-${GITHUB_SHA:0:8}.so"
           cp target/aarch64-linux-android/release/libhachimi_ura.so "/tmp/$OUT"

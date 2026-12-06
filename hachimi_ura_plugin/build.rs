@@ -10,8 +10,8 @@ fn main() {
     // ---------------------------------------------------------------------
     // 构建标识注入（无条件，先于任何 return）
     //
-    // 版本号三处对齐：
-    //   外部  Cargo.toml version            → 3.30.0
+    // 版本号三处对齐（数值不在这里写死，避免升版漏改）：
+    //   外部  Cargo.toml version            → 唯一来源
     //   内置  env!("CARGO_PKG_VERSION")     → /health 的 "version"
     //   构建  env!("URA_BUILD")             → /health 的 "build"、/debug/unified
     //
