@@ -57,9 +57,11 @@ unsafe extern "C" fn prefix_lz4_hook(
     LZ4_CALLS.fetch_add(1, Ordering::Relaxed);
     LZ4_LAST_SRC_LEN.store(src_len as u64, Ordering::Relaxed);
     if !src.is_null() && src_len >= 170 {
+        // 实测：src = 170B 前缀 + msgpack，故 declared(166) != src_len-4，不能据此判否
         let head = std::slice::from_raw_parts(src, 4);
-        let declared = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as i64;
-        if declared + 4 == src_len as i64 {
+        let declared = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+        LZ4_LAST_DECLARED.store(declared as u64, Ordering::Relaxed);
+        if declared == 166 {
             LZ4_170_HITS.fetch_add(1, Ordering::Relaxed);
             let bytes = std::slice::from_raw_parts(src, 170);
             let probe = &bytes[4..12];
@@ -74,6 +76,8 @@ unsafe extern "C" fn prefix_lz4_hook(
             } else {
                 PREFIX_REJECTS.fetch_add(1, Ordering::Relaxed);
             }
+        } else {
+            LZ4_NON_PREFIX.fetch_add(1, Ordering::Relaxed);
         }
     }
     ret
@@ -128,13 +132,15 @@ fn prefix_native_endpoint(uri: &str) -> String {
     };
     unsafe {
         format!(
-            r#"{{"ok":{},"hooked":{},"addr":"0x{:x}","calls":{},"last_src_len":{},"src_is_170":{},"hits":{},"rejects":{},"tail20":{},"hex":{}}}"#,
+            r#"{{"ok":{},"hooked":{},"addr":"0x{:x}","calls":{},"last_src_len":{},"last_declared":{},"non_prefix":{},"src_is_170":{},"hits":{},"rejects":{},"tail20":{},"hex":{}}}"#,
             !hex.is_empty(),
             LZ4_COMPRESS_ADDR != 0,
             LZ4_COMPRESS_ADDR,
             LZ4_CALLS.load(Ordering::Relaxed),
             LZ4_LAST_SRC_LEN.load(Ordering::Relaxed),
-            LZ4_LAST_SRC_LEN.load(Ordering::Relaxed) == 170,
+            LZ4_LAST_DECLARED.load(Ordering::Relaxed),
+            LZ4_NON_PREFIX.load(Ordering::Relaxed),
+            LZ4_LAST_SRC_LEN.load(Ordering::Relaxed) >= 170,
             PREFIX_HITS.load(Ordering::Relaxed),
             PREFIX_REJECTS.load(Ordering::Relaxed),
             tail20,
