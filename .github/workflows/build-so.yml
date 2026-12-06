@@ -80,8 +80,7 @@ jobs:
             test "${PIPESTATUS[0]}" -eq 0 || { echo "::error::patch failed: $p"; exit 1; }
           done
           echo "--- 锚点落地检查 ---"
-          for k in "mod k_batch" "fn k_observation_files" "fn storage_flush_endpoint" \
-                   "mod matsuri_bridge" "fn build_matsuri_frame" "fn dump_omakase_tables" \
+          for k in "mod k_batch" "k_batch::dispatch" "mod matsuri_bridge" "fn build_matsuri_frame" "fn dump_omakase_tables" \
                    "fn get_base_weight_hook" "fn install_selector_hooks" \
                    "fn wb_override_lookup" "fn find_method_entry" \
                    "fn mt_recompute" "fn mt_weight_for_arg" "fn mt_read_identity" \
