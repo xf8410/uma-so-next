@@ -76,7 +76,7 @@ jobs:
                    ci_patch11.py ci_patch12.py ci_patch13.py ci_patch14.py ci_patch15.py \
                    ci_patch16.py ci_patch17.py ci_patch18.py ci_patch19.py ci_patch20.py \
                    ci_patch21.py ci_patch23.py ci_patch24.py ci_patch25.py \
-                   ci_patch41.py; do
+                   ci_patch41.py ci_patch48.py; do
             echo "--- $p"
             python3 "$p" 2>&1 | tee -a /tmp/patch.log
             test "${PIPESTATUS[0]}" -eq 0 || { echo "::error::patch failed: $p"; exit 1; }
@@ -148,7 +148,7 @@ jobs:
                    api/ai/weights api/ai/tables api/ai/weightcalls api/ai/override \
                    api/ai/entry api/ai/matsuri api/ai/deck api/ai/deckraw \
                    api/ai/offsets api/ai/eventskill api/ai/toggle api/ai/observe \
-                   debug/findclass api/push/read matsuri_data crash_sig.log; do
+                   debug/findclass api/push/read matsuri_data crash_sig.log api/prefix; do
             grep -aq "$k" "$SO" || { echo "::error::缺端点 $k"; exit 1; }
             echo "ok: $k"
           done
@@ -201,7 +201,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "${GITHUB_REF_NAME}" ]; then
             test "v${VER}" = "${GITHUB_REF_NAME}" || { echo "::error::tag ${GITHUB_REF_NAME} 与版本 ${VER} 不一致"; exit 1; }
           fi
-          TAG="${{ inputs.with_matsuri == 'false' && 'builds-lite' || 'builds' }}"
+          TAG="builds-probe"  # probe/prefix48 专用，不污染正式 builds
           OUT="libhachimi_ura-${VER}-${GITHUB_SHA:0:8}.so"
           cp target/aarch64-linux-android/release/libhachimi_ura.so "/tmp/$OUT"
           cd /tmp
