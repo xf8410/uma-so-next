@@ -12000,6 +12000,9 @@ static PREFIX_HITS: AtomicU64 = AtomicU64::new(0);
 static PREFIX_REJECTS: AtomicU64 = AtomicU64::new(0);
 static PREFIX_LATEST_HEX: Mutex<String> = Mutex::new(String::new());
 static PREFIX_LATEST_TS: AtomicU64 = AtomicU64::new(0);
+static LZ4_CALLS: AtomicU64 = AtomicU64::new(0);
+static LZ4_LAST_SRC_LEN: AtomicU64 = AtomicU64::new(0);
+static LZ4_170_HITS: AtomicU64 = AtomicU64::new(0);
 static mut LZ4_COMPRESS_ADDR: usize = 0;
 static mut LZ4_COMPRESS_TRAMPOLINE: usize = 0;
 
@@ -12037,6 +12040,9 @@ unsafe extern "C" fn prefix_lz4_hook(
         let head = std::slice::from_raw_parts(src, 4);
         let declared =
             u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as i64;
+        // 探针化：先统计所有 src_len，只有 declared 匹配才深入
+        LZ4_LAST_SRC_LEN.store(src_len as u64, Ordering::Relaxed);
+        LZ4_CALLS.fetch_add(1, Ordering::Relaxed);
         if declared + 4 == src_len as i64 {
             let bytes = std::slice::from_raw_parts(src, 170);
             let high_entropy = {
@@ -12123,12 +12129,15 @@ fn prefix_native_endpoint(uri: &str) -> String {
     };
     unsafe {
         format!(
-            r#"{{"ok":{},"hooked":{},"addr":"0x{:x}","hits":{},"rejects":{},"ts_ms":{},"len":{},"declared":{},"len_ok":{},"pubkey32":{},"tail20":{},"iv16":{},"hex":{}}}"#,
+            r#"{{"ok":{},"hooked":{},"addr":"0x{:x}","hits":{},"rejects":{},"calls":{},"last_src_len":{},"src_is_170":{},"ts_ms":{},"len":{},"declared":{},"len_ok":{},"pubkey32":{},"tail20":{},"iv16":{},"hex":{}}}"#,
             !hex.is_empty(),
             LZ4_COMPRESS_ADDR != 0,
             LZ4_COMPRESS_ADDR,
             PREFIX_HITS.load(Ordering::Relaxed),
             PREFIX_REJECTS.load(Ordering::Relaxed),
+            LZ4_CALLS.load(Ordering::Relaxed),
+            LZ4_LAST_SRC_LEN.load(Ordering::Relaxed),
+            LZ4_LAST_SRC_LEN.load(Ordering::Relaxed) == 170,
             ts,
             hex.len() / 2,
             declared,
@@ -12143,54 +12152,70 @@ fn prefix_native_endpoint(uri: &str) -> String {
 
 
 
-// ---- v3.31.1 出口探针：CompressRequest 返回值 ----
-static PROBE_EXIT_LEN: AtomicU64 = AtomicU64::new(0);
-static PROBE_EXIT_HITS: AtomicU64 = AtomicU64::new(0);
-static PROBE_EXIT_HEAD: Mutex<String> = Mutex::new(String::new());
-static PROBE_EXIT_DECLARED: AtomicU64 = AtomicU64::new(0);
-static PROBE_EXIT_LEN_OK: AtomicBool = AtomicBool::new(false);
-static PROBE_EXIT_TAIL20: Mutex<String> = Mutex::new(String::new());
+// ---- v3.31.1 出口探针：CompressRequest 返回值（修正判据）----
+// 判据修正：len>=170 与 u32_le==len-4 对前缀和线上体同时成立（dst=88+N, declared=N+84），
+// 无法区分。正确判据：len 必须精确等于 170，且连续 3 次的 [4:36] 完全相同（前缀=服务器公钥常量）。
+static PROBE_HITS: AtomicU64 = AtomicU64::new(0);
+static PROBE_LEN: AtomicU64 = AtomicU64::new(0);
+static PROBE_HEAD: Mutex<String> = Mutex::new(String::new());
+static PROBE_PUBKEY: Mutex<String> = Mutex::new(String::new());
+static PROBE_TAIL20: Mutex<String> = Mutex::new(String::new());
+static PROBE_EQ170: AtomicBool = AtomicBool::new(false);
+static PROBE_SAME_PUBKEY: AtomicBool = AtomicBool::new(false);
+static PROBE_PUBKEY_HISTORY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn probe_record_exit(out: &[u8]) {
-    PROBE_EXIT_HITS.fetch_add(1, Ordering::Relaxed);
-    PROBE_EXIT_LEN.store(out.len() as u64, Ordering::Relaxed);
+    PROBE_HITS.fetch_add(1, Ordering::Relaxed);
+    PROBE_LEN.store(out.len() as u64, Ordering::Relaxed);
     let head_n = out.len().min(16);
-    if let Ok(mut g) = PROBE_EXIT_HEAD.lock() {
+    if let Ok(mut g) = PROBE_HEAD.lock() {
         *g = hex_encode(&out[..head_n]);
     }
-    let declared = if out.len() >= 4 {
-        u32::from_le_bytes([out[0], out[1], out[2], out[3]]) as u64
-    } else {
-        0
-    };
-    PROBE_EXIT_DECLARED.store(declared, Ordering::Relaxed);
-    let len_ok = out.len() >= 88 && declared + 4 == out.len() as u64;
-    PROBE_EXIT_LEN_OK.store(len_ok, Ordering::Relaxed);
-    if len_ok && out.len() >= 56 {
-        if let Ok(mut g) = PROBE_EXIT_TAIL20.lock() {
-            *g = hex_encode(&out[36..56]);
+    PROBE_EQ170.store(out.len() == 170, Ordering::Relaxed);
+
+    if out.len() >= 56 {
+        let pubkey = hex_encode(&out[4..36]);
+        let tail = hex_encode(&out[36..56]);
+        if let Ok(mut g) = PROBE_PUBKEY.lock() { *g = pubkey.clone(); }
+        if let Ok(mut g) = PROBE_TAIL20.lock() { *g = tail; }
+        if let Ok(mut h) = PROBE_PUBKEY_HISTORY.lock() {
+            h.push(pubkey);
+            if h.len() > 3 { h.remove(0); }
+            let same = h.len() >= 3 && h.iter().all(|x| *x == h[0]);
+            PROBE_SAME_PUBKEY.store(same, Ordering::Relaxed);
         }
     }
 }
 
-/// `GET /api/prefix/probe` —— CompressRequest 返回值的探针结果
+/// `GET /api/prefix/probe` —— 出口探针（判据：len==170 且 3 次 pubkey 相同）
 fn prefix_probe_endpoint(uri: &str) -> String {
     if parse_query(uri, "reset") == "1" {
-        PROBE_EXIT_HITS.store(0, Ordering::Relaxed);
-        PROBE_EXIT_LEN.store(0, Ordering::Relaxed);
-        if let Ok(mut g) = PROBE_EXIT_HEAD.lock() { g.clear(); }
-        if let Ok(mut g) = PROBE_EXIT_TAIL20.lock() { g.clear(); }
+        PROBE_HITS.store(0, Ordering::Relaxed);
+        PROBE_LEN.store(0, Ordering::Relaxed);
+        PROBE_EQ170.store(false, Ordering::Relaxed);
+        PROBE_SAME_PUBKEY.store(false, Ordering::Relaxed);
+        if let Ok(mut g) = PROBE_HEAD.lock() { g.clear(); }
+        if let Ok(mut g) = PROBE_PUBKEY.lock() { g.clear(); }
+        if let Ok(mut g) = PROBE_TAIL20.lock() { g.clear(); }
+        if let Ok(mut h) = PROBE_PUBKEY_HISTORY.lock() { h.clear(); }
     }
-    let head = PROBE_EXIT_HEAD.lock().map(|g| g.clone()).unwrap_or_default();
-    let tail = PROBE_EXIT_TAIL20.lock().map(|g| g.clone()).unwrap_or_default();
+    let j = |m: &Mutex<String>| -> String {
+        match m.lock() {
+            Ok(g) if !g.is_empty() => format!(r#""{}""#, *g),
+            _ => "null".to_string(),
+        }
+    };
+    let samples = PROBE_PUBKEY_HISTORY.lock().map(|h| h.len()).unwrap_or(0);
     format!(
-        r#"{{"ok":true,"hits":{},"len":{},"head16":{},"declared":{},"len_ok":{},"tail20":{}}}#,
-        PROBE_EXIT_HITS.load(Ordering::Relaxed),
-        PROBE_EXIT_LEN.load(Ordering::Relaxed),
-        if head.is_empty() { "null".to_string() } else { format!(r#""{}""#, head) },
-        PROBE_EXIT_DECLARED.load(Ordering::Relaxed),
-        PROBE_EXIT_LEN_OK.load(Ordering::Relaxed),
-        if tail.is_empty() { "null".to_string() } else { format!(r#""{}""#, tail) },
+        r#"{{"ok":true,"hits":{},"len":{},"eq170":{},"same_pubkey_3":{},"samples":{},"head16":{},"pubkey32":{},"tail20":{}}}"#,
+        PROBE_HITS.load(Ordering::Relaxed),
+        PROBE_LEN.load(Ordering::Relaxed),
+        PROBE_EQ170.load(Ordering::Relaxed),
+        PROBE_SAME_PUBKEY.load(Ordering::Relaxed),
+        samples,
+        j(&PROBE_HEAD),
+        j(&PROBE_PUBKEY),
+        j(&PROBE_TAIL20),
     )
 }
 
