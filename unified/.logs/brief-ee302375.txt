@@ -1,0 +1,48 @@
+# brief sha=ee302375 2026-12-04T13:36:35Z
+
+== 链 ==
+ci_patch22.py      NO         -
+链长 29，缺失 1：ci_patch22.py
+
+== 应用 ==
+APPLY_RC=3
+::error::merge_chain: 自检缺失 hook_guard! —— hook 未走「先原函数、后观测」宏
+
+== 门禁 ==
+G1    PASS   release panic 策略                   panic = "unwind"（panic 可被 catch_unwind 截住）
+G2    PASS   不得主动 abort                         无 process::abort
+G3    PASS   SIGSEGV 兜底冷却                       COOLDOWN=600s（≥300s，崩溃循环不会刷屏拖死）
+G4    FAIL   信号劫持范围                             出现 SIGABRT/SIGFPE 2 处：劫持它们会吞掉真正的断言失败
+G5    FAIL   hook 走 hook_guard!                 lib.rs 里 0 处 hook_guard!：观测逻辑 panic 会直接穿过 extern "C"
+G5b   INFO   裸 catch_unwind 计数                  0 处 is_err() 式判定（多为观测专用，可接受）
+G6    PASS   worker 活跃门                         MT_LAST_HIT 存在：标题画面/结算界面 worker 不动游戏内存
+G6b   PASS   worker 线程名                         matsuri-worker 具名线程存在
+G7    PASS   Character 类校验                      读字段前校验 klass 名，挡住已释放/被复用对象
+G8    WARN   端点重复注册                             122 个路径出现多次：/api/ai/audit×2, /api/ai/decide×2, /api/ai/deck×2, /api/ai/deckraw×2, /api/ai/entry×2, /api/ai/eventskill×2, /api/ai/frame×2, /api/ai/hooks×2, /api/ai/init×2, /api/ai/matsuri×2, /api/ai/observe×3, /api/ai/offsets×2（可能是客户端拼 URL + 服务端注册，也可能真的重复注册）
+G9    WARN   signal_guard 接入                    已声明，调用点 0 处（声明了但没调用，等于没兜底）
+G10   INFO   panic 型宏用量                         panic!=0 unreachable!=0 todo/unimpl=0 .unwrap()=108
+G11   INFO   Data::init 位置                      lib.rs 引用 Data::init 1 处（历史要求：不得在渲染线程解析 7.3MB）
+PASS=6  WARN=2  FAIL=2
+GATES_RC=1
+
+== 守卫计数 ==
+hook_guard!              0
+signal_guard::           0
+init_crash_handler       2
+MT_LAST_HIT              3
+WorkSingleModeCharaData  48
+unified_log              0
+
+== mod 声明 ==
+23:mod auth_capture;
+24:mod rng_consumption_probe;
+25:mod decisor_async;
+26:mod matsuri_scorer;
+27:mod race_filter;
+28:mod ui_rename;
+29:mod signal_guard;
+30:mod ffi_guard;
+31:mod inflight;
+32:mod hook_registry;
+33:mod layout;
+35:mod matsuri_bridge;

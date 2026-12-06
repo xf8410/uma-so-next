@@ -1,0 +1,65 @@
+# brief sha=4daef556 2026-12-05T05:59:05Z
+
+== 链 ==
+ci_patch22.py      NO       -
+链长 29，缺失 1：ci_patch22.py
+
+== 总装 ==
+APPLY_RC=0
+
+== 日志接入 ci_patch42 ==
+===== dry-run =====
+  mod: 已挂上 mod unified_log;
+  install: 已插入函数开头
+  chain: 已插入函数末尾
+  heartbeat: 已插入 worker loop（502 个字符）
+dry-run：未写文件（1233732 → 1234560 字节）
+DRYRUN_RC=0
+
+===== apply =====
+  mod: 已挂上 mod unified_log;
+  install: 已插入函数开头
+  chain: 已插入函数末尾
+  heartbeat: 已插入 worker loop（502 个字符）
+patched src/lib.rs: 1233732 -> 1234560 bytes
+APPLY42_RC=0
+
+===== 接入后计数 =====
+mod unified_log;             1
+ci_patch42: install          1
+ci_patch42: chain            1
+ci_patch42: heartbeat        1
+chain_panic_hook             1
+unified_log::                4
+
+== 门禁 ==
+G1    PASS  release panic 策略               panic = "unwind"
+G2    PASS  不得主动 abort                     无 process::abort
+G3    PASS  SIGSEGV 兜底冷却                   COOLDOWN=600s
+G4    PASS  信号劫持范围                         未注册 SIGABRT/SIGFPE（代码里出现 0 次，均为说明性文本）
+G5    WARN  hook 走 hook_guard!             44 个 extern hook 仍是「裸调用」写法，宏 0 处；目前靠 panic hook + 统一日志兜底，建议按 hook 逐个迁移
+G6    PASS  worker 活跃门                     MT_LAST_HIT 存在，空闲期 worker 不碰游戏内存
+G6b   PASS  worker 线程名                     具名线程存在
+G7    PASS  Character 类校验                  48 处 klass 名校验，挡住已释放/复用对象
+G8    WARN  端点重复注册                         出现 >2 次：/api/ai/observe×3, /api/ai/status×3, /api/ai/toggle×3, /api/auth/clear×3, /api/auth/handshake×4, /api/auth/headers×4, /api/auth/status×4, /api/auth/targets×4, /api/auth/toggle×3, /api/event/choices×4
+G9    WARN  signal_guard 接入                已声明但 0 处调用：新兜底模块没接上，实际仍走 init_crash_handler 里的旧 sigaction
+G10   INFO  panic 型宏用量                     panic!=0 unreachable!=0 todo=0 unwrap=108
+G11   INFO  Data::init 位置                  引用 1 处（要求：不得在渲染线程解析 7.3MB）
+G12   PASS  统一日志接入                         mod=True install=True chain=True heartbeat=True 文件=True
+PASS=8 WARN=3 FAIL=0
+GATES_RC=0
+
+== mod 声明 ==
+23:mod auth_capture;
+24:mod rng_consumption_probe;
+25:mod decisor_async;
+26:mod matsuri_scorer;
+27:mod race_filter;
+28:mod ui_rename;
+29:mod unified_log;
+30:mod signal_guard;
+31:mod ffi_guard;
+32:mod inflight;
+33:mod hook_registry;
+34:mod layout;
+36:mod matsuri_bridge;

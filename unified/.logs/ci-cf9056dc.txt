@@ -1,0 +1,69 @@
+# build-unified-so 失败自诊 sha=cf9056dc 2026-12-04T13:56:46Z
+features=--features matsuri gate_mode=strict
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: x86_64-unknown-linux-gnu
+release: 1.97.1
+LLVM version: 22.1.6
+
+## error 块（每个带 12 行上下文）
+
+## error 行汇总
+
+## check 尾部 80
+
+## build 尾部 80
+
+## 重复定义自检
+顶层同名定义 8 个：
+  mut                                      x64
+  FnType                                   x13
+  F                                        x6
+  FnInvoke                                 x3
+  FnGet                                    x2
+  FnVoid0                                  x2
+  RTLD_NOLOAD_ANDROID                      x2
+  FnGetMethod                              x2
+
+## 链
+        | ci_patch35: OK  lib.rs 1227521 -> 1228432 字符（/health 加 refactor 观测块）
+        | ci_patch36: OK  lib.rs 1228432 -> 1228850 字符，auth_capture.rs 14441 -> 14479 字符
+        | ci_turn_journal: 应用完成
+[  0.1s] ci_patch26.py      rc=0
+        | ci_patch32: 已应用，跳过
+        | ci_patch33: 已应用，跳过
+        | ci_patch35: 已应用，跳过
+        | ci_patch36: 已应用，跳过
+        | ci_turn_journal: 已应用（检测到 JournalRow），跳过
+[  0.3s] ci_patch37.py      rc=0
+        | ::warning::ci_patch37: src/lib.rs:10949: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:10997: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11027: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:28502: no immediately paired status statement; skipped
+        | ::warning::ci_patch37: src/lib.rs:28537: no immediately paired status statement; skipped
+[  0.1s] ci_patch39.py      rc=0
+        | ::warning::ci_patch39: worker closure matches=1
+        | ::warning::ci_patch39: worker loop matches=1
+        | ::warning::ci_patch39: idle branch matches=0
+        | ::warning::ci_patch39: mt_recompute [three arguments] matches=1
+        | ::warning::ci_patch39: identity gate [whole source] matches=1
+[  0.0s] ci_patch40.py      rc=0
+        |  27|                     d.chosen,
+        |  28|                     d.kind,
+        |  29|                     d.note.clone(),
+        |  30|                     d.action_desc.clone(),
+        | ===== END status_json =====
+自检：11 条锚点全部命中
+
+总装完成：lib.rs 1254730 字节
+
+## 42
+  mod: 已挂上 mod unified_log;
+  install: 已插入函数开头
+  chain: 已插入函数末尾
+  heartbeat: 已插入 worker loop（502 个字符）
+patched src/lib.rs: 1233732 -> 1234560 bytes
+
+## 门禁

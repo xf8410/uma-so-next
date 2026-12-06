@@ -1,0 +1,96 @@
+fn init_crash_handler() {
+    unsafe {
+        let mut act: libc::sigaction = std::mem::zeroed();
+        libc::sigemptyset(&mut act.sa_mask);
+        act.sa_flags = (libc::SA_SIGINFO | libc::SA_ONSTACK) as _;
+        act.sa_sigaction = crash_signal_handler as usize;
+        libc::sigaction(libc::SIGSEGV, &act, &mut OLD_SIGSEGV_ACT);
+        libc::sigaction(libc::SIGBUS, &act, &mut OLD_SIGBUS_ACT);
+    }
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("PANIC: {}\n", info);
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/sdcard/Android/data/jp.co.cygames.umamusume/files/uma_so/crash_sig.log")
+            .and_then(|mut f| std::io::Write::write_all(&mut f, msg.as_bytes()));
+    }));
+}
+
+fn log_predict_step(msg: &str) {
+    let step = PREDICT_STEP.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let line = format!("[{}] {}\n", step, msg);
+
+    // Store last step in static buffer for /debug/laststep
+    let bytes = msg.as_bytes();
+    let len = bytes.len().min(120);
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), LAST_STEP_BUF.as_mut_ptr(), len);
+        LAST_STEP_BUF[len] = 0;
+    }
+    LAST_STEP_LEN.store(len as u32, std::sync::atomic::Ordering::Relaxed);
+
+    // Write to file using raw libc syscalls (more reliable than std::fs on Android)
+    let path1 = b"/sdcard/Android/data/jp.co.cygames.umamusume/files/uma_so/crash_sig.log\0";
+    let path2 = b"/data/local/tmp/uma_predict.log\0";
+    let line_bytes = line.as_bytes();
+    unsafe {
+        let fd = sys_open(path1.as_ptr() as *const i8, 1 | 64 | 1024, 0o644);
+        if fd >= 0 {
+            sys_write(fd, line_bytes.as_ptr(), line_bytes.len());
+            sys_close(fd);
+        }
+        let fd2 = sys_open(path2.as_ptr() as *const i8, 1 | 64 | 1024, 0o644);
+        if fd2 >= 0 {
+            sys_write(fd2, line_bytes.as_ptr(), line_bytes.len());
+            sys_close(fd2);
+        }
+        // v3.22.51: std::fs fallback
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/sdcard/Android/data/jp.co.cygames.umamusume/files/uma_so/crash_sig.log")
+            .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+    }
+}
+
+fn clear_predict_log() {
+    PREDICT_STEP.store(0, std::sync::atomic::Ordering::Relaxed);
+    LAST_STEP_LEN.store(0, std::sync::atomic::Ordering::Relaxed);
+    let path1 = b"/sdcard/Android/data/jp.co.cygames.umamusume/files/uma_so/crash_sig.log\0";
+    let path2 = b"/data/local/tmp/uma_predict.log\0";
+    unsafe {
+        let fd = sys_open(path1.as_ptr() as *const i8, 1 | 64 | 512, 0o644);
+        if fd >= 0 {
+            sys_close(fd);
+        }
+        let fd2 = sys_open(path2.as_ptr() as *const i8, 1 | 64 | 512, 0o644);
+        if fd2 >= 0 {
+            sys_close(fd2);
+        }
+    }
+}
+
+fn read_crash_log() -> String {
+    let sig = CRASH_SIG.load(std::sync::atomic::Ordering::Relaxed);
+    let step = CRASH_STEP.load(std::sync::atomic::Ordering::Relaxed);
+    if sig != 0 {
+        return format!(r#"{{"crash":true,"signal":{},"step":{}}}"#, sig, step);
+    }
+    match std::fs::read_to_string("/sdcard/Android/data/jp.co.cygames.umamusume/files/uma_so/crash_sig.log") {
+        Ok(s) if !s.is_empty() => s,
+        _ => match std::fs::read_to_string("/data/local/tmp/uma_predict.log") {
+            Ok(s) if !s.is_empty() => s,
+            _ => r#"{"error":"no_crash_log"}"#.to_string(),
+        },
+    }
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut r = String::new();
+    for ch in data.chunks(3) {
+        let b0 = ch[0] as usize;
+        let b1 = if ch.len() > 1 { ch[1] as usize } else { 0 };
+        let b2 = if ch.len() > 2 { ch[2] as usize } else { 0 };
+        r.push(T[b0 >> 2] as char);

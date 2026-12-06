@@ -1,0 +1,32 @@
+{
+ "captured_at": "2026-12-05T21:14+08:00",
+ "node_used": {"host": "8.209.255.13", "port": 3128, "type": "http", "geo": "JP"},
+ "cdn_base": "https://prd-storage-app-umamusume.akamaized.net/dl/resources/",
+ "root_hash": "ZQFWDCIVBSFX3CQRW6QLC2SY7BCYN6N5",
+ "root_url": "https://prd-storage-app-umamusume.akamaized.net/dl/resources/Manifest/ZQ/ZQFWDCIVBSFX3CQRW6QLC2SY7BCYN6N5",
+ "frame_bytes": 77,
+ "payload_bytes": 62,
+ "frame": {
+  "magic": "04224d18",
+  "type": "lz4_frame_single_uncompressed_block",
+  "note": "04 22 4d 18 | FLG=40 BD=40 HC=c0 | block=3e000080 (uncompressed, 62B) | end=00000000"
+ },
+ "payload_hex": "bf1100080318200340122108400000000000000000",
+ "payload_hex_full": "bf1100080318200340122108" + "57696e646f777300" + "860a" + "e0b70f40c95f657b" + "694f5300" + "860a" + "5674771db7904f71" + "416e64726f696400" + "860a" + "544cd29c4e732e47",
+ "header_hex": "bf1100080318200340122108",
+ "record_layout": "header(12B) + N * { name\\0 + tag(2B=860a) + value(8B) }",
+ "entries": [
+  {"name": "Windows", "tag": "860a", "value": "e0b70f40c95f657b"},
+  {"name": "iOS", "tag": "860a", "value": "5674771db7904f71"},
+  {"name": "Android", "tag": "860a", "value": "544cd29c4e732e47"}
+ ],
+ "open_question": "8 字节 value 到 Manifest/{平台}/{32字符} 的映射未解；hex/base32/base32补零/base36补零/sha1(名+值) 全 404",
+ "runtime_facts_from_game": {
+  "GameDefine.GetManifestUrl()": "https://prd-storage-app-umamusume.akamaized.net/dl/resources/Manifest/",
+  "GameDefine.GetDirectRootManifestUrl(\"\")": "https://prd-storage-app-umamusume.akamaized.net/dl//manifests/manifestdat/",
+  "GameDefine.get_ResourceServerURLForManifest()": "https://prd-storage-game-umamusume.akamaized.net/dl/",
+  "AssetBundleHelper.UsingManifest()": true,
+  "AssetBundleHelper.IsNeedManifestSetup()": true,
+  "note": "manifests/manifestdat/ 是 API 侧端点（游戏从服务端拿清单名），不是 CDN 目录"
+ }
+}

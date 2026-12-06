@@ -1,0 +1,139 @@
+name: diag-chain
+
+# 诊断用：只跑「总装 + 日志接入 + 清点 + 门禁」，不编译，把结果 commit 回仓库。
+# 目的：CI 日志在手机上读不全（会被截断），把关键输出落成小文件才看得见。
+#
+# 输出（每个都单独成文件，手机上一屏能读完）：
+#   unified/.logs/brief-<sha>.txt      结论摘要
+#   unified/.logs/a-crash-<sha>.txt    init_crash_handler 全文（信号兜底接入点）
+#   unified/.logs/a-worker-<sha>.txt   matsuri worker 循环（活跃门 + 心跳点）
+#   unified/.logs/a-route-<sha>.txt    路由注册表片段（端点注入点）
+#   unified/.logs/diag-<sha>.txt       全量
+#
+# 注意：GitHub 不允许同一个 event 同时写 paths 和 paths-ignore（会 startup_failure，
+# 表现为「这次运行没有 job」）。所以这里只用 paths。
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "unified/*.py"
+      - "unified/*.md"
+      - ".github/workflows/diag-chain.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 链清单
+        run: python3 unified/merge_chain.py --list > /tmp/01-list.txt 2>&1 || echo "LIST_FAILED" >> /tmp/01-list.txt
+
+      - name: 总装（允许失败，记录真相）
+        run: |
+          set +e
+          python3 unified/merge_chain.py --apply > /tmp/02-apply.txt 2>&1
+          echo "APPLY_RC=$?" >> /tmp/02-apply.txt
+          echo "--- 各补丁日志尾部 ---" >> /tmp/02-apply.txt
+          for f in unified/.merge-state/*.log; do
+            [ -f "$f" ] || continue
+            echo "===== $f =====" >> /tmp/02-apply.txt
+            tail -12 "$f" >> /tmp/02-apply.txt
+          done
+
+      # ---- 日志功能接入（本次要验证的就是这一步） ----
+      - name: ci_patch42 日志接入
+        run: |
+          set +e
+          {
+            echo "===== dry-run ====="
+            python3 unified/ci_patch42.py --dry-run
+            echo "DRYRUN_RC=$?"
+            echo
+            echo "===== apply ====="
+            python3 unified/ci_patch42.py
+            echo "APPLY42_RC=$?"
+            echo
+            echo "===== 接入后计数 ====="
+            LIB=hachimi_ura_plugin/src/lib.rs
+            for k in 'mod unified_log;' 'ci_patch42: install' 'ci_patch42: chain' 'ci_patch42: heartbeat' 'chain_panic_hook' 'unified_log::'; do
+              printf '%-28s %s\n' "$k" "$(grep -ac -- "$k" "$LIB")"
+            done
+          } > /tmp/06-patch42.txt 2>&1
+          cat /tmp/06-patch42.txt
+
+      - name: 孤儿模块
+        run: python3 unified/mod_attach.py --list-orphans > /tmp/03-orphans.txt 2>&1 || true
+
+      - name: 门禁
+        run: |
+          set +e
+          python3 unified/no_crash_gates.py > /tmp/04-gates.txt 2>&1
+          echo "GATES_RC=$?" >> /tmp/04-gates.txt
+
+      - name: 汇总并提交
+        run: |
+          set -e
+          mkdir -p unified/.logs
+          SHA8=${GITHUB_SHA:0:8}
+          LIB=hachimi_ura_plugin/src/lib.rs
+
+          # ---------- 全量 ----------
+          {
+            echo "# diag $(date -u +%FT%TZ) sha=$SHA8"
+            for f in /tmp/01-list.txt /tmp/02-apply.txt /tmp/06-patch42.txt /tmp/03-orphans.txt /tmp/04-gates.txt; do
+              echo "########## $f ##########"
+              cat "$f" || true
+            done
+            wc -l -c "$LIB"
+          } > "unified/.logs/diag-$SHA8.txt"
+
+          # ---------- 摘要 ----------
+          {
+            echo "# brief sha=$SHA8 $(date -u +%FT%TZ)"
+            echo
+            echo "== 链 =="
+            grep -E '链长|NO ' /tmp/01-list.txt || true
+            echo
+            echo "== 总装 =="
+            grep -E '^APPLY_RC' /tmp/02-apply.txt || true
+            grep -E '::error::|Traceback|SyntaxError|FileNotFound' /tmp/02-apply.txt | head -12 || true
+            echo
+            echo "== 日志接入 ci_patch42 =="
+            head -40 /tmp/06-patch42.txt || true
+            echo
+            echo "== 门禁 =="
+            grep -E '^(G[0-9]+[a-z]?) ' /tmp/04-gates.txt | head -20 || true
+            grep -E '^PASS=|GATES_RC' /tmp/04-gates.txt || true
+            echo
+            echo "== mod 声明 =="
+            grep -naE '^[[:space:]]*(pub )?mod [a-z_]+;' "$LIB" | head -30 || true
+          } > "unified/.logs/brief-$SHA8.txt"
+
+          # ---------- 接入点 1：init_crash_handler ----------
+          START=$(grep -naE 'fn init_crash_handler' "$LIB" | head -1 | cut -d: -f1)
+          : "${START:=1}"
+          sed -n "${START},$((START + 45))p" "$LIB" > "unified/.logs/a-crash-$SHA8.txt" 2>/dev/null || true
+
+          # ---------- 接入点 2：worker 循环 ----------
+          WSTART=$(grep -naE 'matsuri-worker' "$LIB" | head -1 | cut -d: -f1)
+          : "${WSTART:=1}"
+          sed -n "$((WSTART + 2)),$((WSTART + 45))p" "$LIB" > "unified/.logs/a-worker-$SHA8.txt" 2>/dev/null || true
+
+          # ---------- 接入点 3：路由注册表 ----------
+          RSTART=$(grep -naF '"/api/ai/matsuri"' "$LIB" | head -1 | cut -d: -f1)
+          : "${RSTART:=1}"
+          sed -n "$((RSTART - 10)),$((RSTART + 25))p" "$LIB" > "unified/.logs/a-route-$SHA8.txt" 2>/dev/null || true
+
+          ls -l unified/.logs/ | tail -8
+          git config user.name "diag-bot"
+          git config user.email "diag-bot@users.noreply.github.com"
+          git add -A unified/.logs
+          # actions/checkout 在 push 事件下是 detached HEAD，直接 git push 会报
+          # "You are not currently on a branch."，所以显式推到 main。
+          git commit -m "diag: chain/gates/patch42 $SHA8" || echo "nothing to commit"
+          git push origin HEAD:refs/heads/main

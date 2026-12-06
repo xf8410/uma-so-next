@@ -1,0 +1,767 @@
+# diag 2026-12-04T13:31:59Z sha=6ccc2d6d
+
+########## /tmp/01-list.txt ##########
+STEP               EXISTS     SIZE
+ci_patch.py        yes        20832
+ci_patch2.py       yes        12866
+ci_patch3.py       yes        7290
+ci_patch4.py       yes        6481
+ci_patch5.py       yes        9034
+ci_patch6.py       yes        7185
+ci_patch7.py       yes        6527
+ci_patch8.py       yes        4066
+ci_patch9.py       yes        5191
+ci_patch10.py      yes        4582
+ci_patch11.py      yes        5594
+ci_patch12.py      yes        33084
+ci_patch13.py      yes        12747
+ci_patch14.py      yes        17024
+ci_patch15.py      yes        13328
+ci_patch16.py      yes        75333
+ci_patch17.py      yes        11447
+ci_patch18.py      yes        10952
+ci_patch19.py      yes        56344
+ci_patch20.py      yes        111599
+ci_patch21.py      yes        70258
+ci_patch22.py      NO         -
+ci_patch23.py      yes        11788
+ci_patch24.py      yes        8030
+ci_patch25.py      yes        4139
+ci_patch26.py      yes        1132
+ci_patch37.py      yes        7631
+ci_patch39.py      yes        5387
+ci_patch40.py      yes        1506
+
+链长 29，缺失 1：ci_patch22.py
+
+########## /tmp/02-apply.txt ##########
+备份原文 → unified/.merge-state/lib.rs.orig（1024831 字节）
+[  0.0s] ci_patch.py        rc=0
+        |   mod matsuri_bridge: 1 line(s)
+        |   fn build_matsuri_frame: 1 line(s)
+        |   fn install_selector_hooks: 1 line(s)
+        |   fn select_training_hook: 1 line(s)
+        |   /api/ai/decide: 2 line(s)
+        |   /api/ai/hooks: 2 line(s)
+[  0.0s] ci_patch2.py       rc=0
+        |   OM_TABLES: 2 line(s)
+        |   fn dump_omakase_tables: 1 line(s)
+        |   fn dump_omakase_dict: 1 line(s)
+        |   fn get_base_weight_hook: 1 line(s)
+        |   /api/ai/tables: 2 line(s)
+        |   /api/ai/weightcalls: 2 line(s)
+[  0.1s] ci_patch3.py       rc=0
+        | patched src/lib.rs: 1034888 -> 1038199 bytes
+        |   WB_OVR_PATHS: 3 line(s)
+        |   Android/data/jp.co.cygames.umamusume/files/uma_so: 1 line(s)
+        |   fn wb_override_lookup: 1 line(s)
+        |   wb_override_lookup(arg0): 1 line(s)
+        |   /api/ai/override: 2 line(s)
+[  0.0s] ci_patch4.py       rc=0
+        | patched src/lib.rs: 1038199 -> 1041042 bytes
+        |   fn find_method_entry: 1 line(s)
+        |   find_method_entry(class, "GetBaseWeight": 2 line(s)
+        |   fn method_entry_probe_json: 1 line(s)
+        |   /api/ai/entry: 2 line(s)
+[  0.0s] ci_patch5.py       rc=0
+        | patched src/lib.rs: 1041042 -> 1046267 bytes
+        |   fn mt_recompute: 1 line(s)
+        |   fn mt_weight_for_arg: 1 line(s)
+        |   fn mt_json: 1 line(s)
+        |   mt_weight_for_arg(arg0): 1 line(s)
+        |   /api/ai/matsuri: 2 line(s)
+[  0.0s] ci_patch6.py       rc=0
+        | patched src/lib.rs: 1046267 -> 1049645 bytes
+        |   struct MtIdentity: 1 line(s)
+        |   fn mt_read_identity: 1 line(s)
+        |   fn mt_deck_json: 1 line(s)
+        |   mt_read_identity(): 3 line(s)
+        |   /api/ai/deck: 2 line(s)
+[  0.0s] ci_patch7.py       rc=0
+        | patched src/lib.rs: 1049645 -> 1053448 bytes
+        |   fn mt_deck_raw_json: 1 line(s)
+        |   as_value_inline128: 1 line(s)
+        |   as_ref_ptr: 1 line(s)
+        |   /api/ai/deckraw: 2 line(s)
+[  0.0s] ci_patch8.py       rc=0
+        | patched src/lib.rs: 1053448 -> 1053579 bytes
+        |   read_obscured_int_at(e, 16): 6 line(s)
+        |   read_obscured_int_at(e, 36): 7 line(s)
+        |   read_obscured_int_at(e, 56): 4 line(s)
+        |   seq_item(arr, i): 2 line(s)
+[  0.0s] ci_patch9.py       rc=0
+        | patched src/lib.rs: 1053579 -> 1054651 bytes
+        |   fn mt_start_worker: 1 line(s)
+        |   matsuri-worker: 2 line(s)
+        |   mt_start_worker();: 1 line(s)
+        |   mt_recompute() 直接调用点: 0（应为 1，仅 worker 内）
+[  0.0s] ci_patch10.py      rc=0
+        | patched src/lib.rs: 1054651 -> 1056029 bytes
+        |   dataset_missing: 1 line(s)
+        |   "acts":[]: 1 line(s)
+        |   notes: 2 line(s)
+        |   ::warning:: 仍有 dataset_null 字样（应为 0，旧分支已替换）
+[  0.0s] ci_patch11.py      rc=0
+        | patched src/lib.rs: 1056029 -> 1057376 bytes
+        |   MT_LAST_HIT: 3 line(s)
+        |   idle: 14 line(s)
+        |   chara_class_mismatch: 3 line(s)
+[  0.1s] ci_patch12.py      rc=0
+        |   fn read_inline_obscured_int_array: 1 line(s)
+        |   PUSH_READ_ENABLED: 5 line(s)
+        |   sigsegv_recovered_in_worker: 1 line(s)
+        |   crash_sig.log: 8 line(s)
+        |   find_method_entry(class, "SelectTraining": 1 line(s)
+        |   /api/push/read/on: 3 line(s)
+[  0.0s] ci_patch13.py      rc=0
+        | patched src/lib.rs: 1061627 -> 1063050 bytes
+        |   OLD_SIGSEGV_ACT: 3 line(s)
+        |   libc::SA_SIGINFO: 2 line(s)
+        |   core hooks ready: 1 line(s)
+[  0.0s] ci_patch14.py      rc=0
+        | patched src/lib.rs: 1063050 -> 1070148 bytes
+        |   read_inline_obscured_int_array(chara_effect_ids_arr): 1 line(s)
+        |   "playing_state":1: 1 line(s)
+        |   next_w[best_slot] = 1000;: 1 line(s)
+        |   personDistribution: 4 line(s)
+[  0.0s] ci_patch15.py      rc=0
+        | patched src/lib.rs: 1070148 -> 1073350 bytes
+        |   has_act_cand: 3 line(s)
+        |   decision.note.contains("重复帧"): 1 line(s)
+        |   next_w[best_slot] = 170;: 1 line(s)
+        |   get_TrainingLevelInfoArray: 4 line(s)
+[  0.0s] ci_patch16.py      rc=0
+        |   read_ptr_at(chara, 1232): 1 line(s)
+        |   festa_dataset_live: 2 line(s)
+        |   fn mt_peek_turn_fast: 1 line(s)
+        |   MT_STALE_SKIPS: 3 line(s)
+        |   MT_SYNC_WAITS: 3 line(s)
+        |   unified_10slot: 4 line(s)
+[  0.0s] ci_patch17.py      rc=0
+        | patched src/lib.rs: 1089819 -> 1090993 bytes
+        |   static MT_W: [std::sync::atomic::AtomicI32; 15]: 1 line(s)
+        |   TAG_FRIEND_OUTING: 1 line(s)
+        |   let mut next_w = [-1i32; 15];: 1 line(s)
+        |   best_is_non_train: 3 line(s)
+[  0.0s] ci_patch18.py      rc=0
+        | patched src/lib.rs: 1090993 -> 1093082 bytes
+        |   read_ptr_at(sm, 208): 1 line(s)
+        |   raceHistory: 3 line(s)
+        |   advice_pending: 5 line(s)
+        |   acts_advice_nonzero: 3 line(s)
+[  0.1s] ci_patch19.py      rc=0
+        |   fn build_live_story_json: 1 line(s)
+        |   fn decode_choice_branch_values: 1 line(s)
+        |   fn festa_attach_advice_hook_handler: 1 line(s)
+        |   fn festa_fusion_advice_hook_handler: 1 line(s)
+        |   fn story_try_choice_hook_handler: 1 line(s)
+        |   install_festa_advice_and_event_hooks: 3 line(s)
+[  0.1s] ci_patch20.py      rc=0
+        |   MT_SUPPRESS_WEIGHT: 2 line(s)
+        |   400015024: 1 line(s)
+        |   /api/ai/offsets: 2 line(s)
+        |   /api/ai/toggle: 3 line(s)
+        |   /api/ai/observe: 3 line(s)
+        |   /debug/findclass: 2 line(s)
+[  0.1s] ci_patch21.py      rc=0
+        |   fn mt_extract_live_event_choice_skills: 1
+        |   fn mt_event_skill_diag_json: 1
+        |   /api/ai/eventskill: 3
+        |   pref_tier2: 1
+        |   pref_tie_native: 1
+        | ci_patch21: all anchors ok
+::warning::merge_chain: 跳过缺失的 ci_patch22.py
+[  0.0s] ci_patch23.py      rc=0
+        | patched src/lib.rs: 1216397 -> 1223298 bytes
+        |   fn mt_collect_partners: 1
+        |   fn mt_fix_person_dist: 1
+        |   partner_dist #: 1
+        |   mt_fix_person_dist(frame): 2
+        | ci_patch23: all anchors ok
+[  0.2s] ci_patch24.py      rc=0
+        |   bridge pub fn config_digest: 1
+        |   bridge MATSURI_CFG_OVERRIDE: 3
+        |   bridge distilled_overlay: 2
+        |   lib MT_CFG_DIGEST: 3
+        |   lib cfg_changed: 2
+        | ci_patch24: all anchors ok
+[  0.6s] ci_patch25.py      rc=0
+        | ci_patch31: OK  lib.rs 1226283 -> 1226501 字符（makemd5 / failure_rate 原函数优先）
+        | ci_patch32: OK  lib.rs 1226501 -> 1226691 字符（compress/exec_training 原函数优先）
+        | ci_patch33: OK  lib.rs 1226691 -> 1226600 字符（training hook 原函数优先）
+        | ci_patch34: OK
+        | ci_patch35: OK  lib.rs 1227521 -> 1228432 字符（/health 加 refactor 观测块）
+        | ci_patch36: OK  lib.rs 1228432 -> 1228850 字符，auth_capture.rs 14441 -> 14479 字符
+[  0.1s] ci_patch26.py      rc=0
+        | ci_patch30: 已应用，跳过
+        | ci_patch31: 已应用，跳过
+        | ci_patch32: 已应用，跳过
+        | ci_patch33: 已应用，跳过
+        | ci_patch35: 已应用，跳过
+        | ci_patch36: 已应用，跳过
+[  0.2s] ci_patch37.py      rc=0
+        | ::warning::ci_patch37: src/lib.rs:1130: installation is not a standalone statement; skipped
+        | ::warning::ci_patch37: src/lib.rs:10952: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11000: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11030: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:28505: no immediately paired status statement; skipped
+        | ::warning::ci_patch37: src/lib.rs:28540: no immediately paired status statement; skipped
+[  0.1s] ci_patch39.py      rc=0
+        | ::warning::ci_patch39: mt_start_worker matches=1
+        | ::warning::ci_patch39: worker closure matches=1
+        | ::warning::ci_patch39: worker loop matches=1
+        | ::warning::ci_patch39: idle branch matches=0
+        | ::warning::ci_patch39: mt_recompute [three arguments] matches=1
+        | ::warning::ci_patch39: identity gate [whole source] matches=1
+[  0.0s] ci_patch40.py      rc=0
+        |  26|                     d.turn,
+        |  27|                     d.chosen,
+        |  28|                     d.kind,
+        |  29|                     d.note.clone(),
+        |  30|                     d.action_desc.clone(),
+        | ===== END status_json =====
+mod:signal_guard         hit=1
+mod:ffi_guard            hit=1
+mod:inflight             hit=1
+mod:hook_registry        hit=1
+mod:layout               hit=1
+hook_guard!              hit=0
+fn:mt_start_worker       hit=1
+fn:mt_recompute          hit=1
+fn:get_base_weight_hook  hit=1
+fn:install_selector_hooks hit=1
+
+::error::merge_chain: 自检缺失 hook_guard! —— hook 未走「先原函数、后观测」宏
+APPLY_RC=3
+--- 各补丁日志尾部 ---
+===== unified/.merge-state/ci_patch.py.log =====
+patched src/lib.rs: 1009549 -> 1025435 bytes
+  mod matsuri_bridge: 1 line(s)
+  fn build_matsuri_frame: 1 line(s)
+  fn install_selector_hooks: 1 line(s)
+  fn select_training_hook: 1 line(s)
+  /api/ai/decide: 2 line(s)
+  /api/ai/hooks: 2 line(s)
+===== unified/.merge-state/ci_patch10.py.log =====
+patched src/lib.rs: 1054651 -> 1056029 bytes
+  dataset_missing: 1 line(s)
+  "acts":[]: 1 line(s)
+  notes: 2 line(s)
+  ::warning:: 仍有 dataset_null 字样（应为 0，旧分支已替换）
+===== unified/.merge-state/ci_patch11.py.log =====
+patched src/lib.rs: 1056029 -> 1057376 bytes
+  MT_LAST_HIT: 3 line(s)
+  idle: 14 line(s)
+  chara_class_mismatch: 3 line(s)
+===== unified/.merge-state/ci_patch12.py.log =====
+  replaced SIGSEGV_RECOVERY arm=10, disarm=13
+  updated crash log paths: 6
+patched src/lib.rs: 1057376 -> 1061627 bytes
+  struct AlignedJmpBuf: 1 line(s)
+  SIGSEGV_RECOVERY_TID: 5 line(s)
+  fn ensure_il2cpp_thread_attached: 1 line(s)
+  fn read_inline_obscured_int_array: 1 line(s)
+  PUSH_READ_ENABLED: 5 line(s)
+  sigsegv_recovered_in_worker: 1 line(s)
+  crash_sig.log: 8 line(s)
+  find_method_entry(class, "SelectTraining": 1 line(s)
+  /api/push/read/on: 3 line(s)
+===== unified/.merge-state/ci_patch13.py.log =====
+patched src/lib.rs: 1061627 -> 1063050 bytes
+  OLD_SIGSEGV_ACT: 3 line(s)
+  libc::SA_SIGINFO: 2 line(s)
+  core hooks ready: 1 line(s)
+===== unified/.merge-state/ci_patch14.py.log =====
+patched src/lib.rs: 1063050 -> 1070148 bytes
+  read_inline_obscured_int_array(chara_effect_ids_arr): 1 line(s)
+  "playing_state":1: 1 line(s)
+  next_w[best_slot] = 1000;: 1 line(s)
+  personDistribution: 4 line(s)
+===== unified/.merge-state/ci_patch15.py.log =====
+patched src/lib.rs: 1070148 -> 1073350 bytes
+  has_act_cand: 3 line(s)
+  decision.note.contains("重复帧"): 1 line(s)
+  next_w[best_slot] = 170;: 1 line(s)
+  get_TrainingLevelInfoArray: 4 line(s)
+===== unified/.merge-state/ci_patch16.py.log =====
+patched src/lib.rs: 1073350 -> 1089819 bytes
+  fn read_obscured_bool_at: 1 line(s)
+  read_ptr_at(chara, 1232): 1 line(s)
+  festa_dataset_live: 2 line(s)
+  fn mt_peek_turn_fast: 1 line(s)
+  MT_STALE_SKIPS: 3 line(s)
+  MT_SYNC_WAITS: 3 line(s)
+  unified_10slot: 4 line(s)
+===== unified/.merge-state/ci_patch17.py.log =====
+patched src/lib.rs: 1089819 -> 1090993 bytes
+  static MT_W: [std::sync::atomic::AtomicI32; 15]: 1 line(s)
+  TAG_FRIEND_OUTING: 1 line(s)
+  let mut next_w = [-1i32; 15];: 1 line(s)
+  best_is_non_train: 3 line(s)
+===== unified/.merge-state/ci_patch18.py.log =====
+patched src/lib.rs: 1090993 -> 1093082 bytes
+  read_ptr_at(sm, 208): 1 line(s)
+  raceHistory: 3 line(s)
+  advice_pending: 5 line(s)
+  acts_advice_nonzero: 3 line(s)
+===== unified/.merge-state/ci_patch19.py.log =====
+patched src/lib.rs: 1093082 -> 1135456 bytes
+  fn build_matsuri_frame_ex: 1 line(s)
+  fn find_method_entry_exact: 1 line(s)
+  fn read_il2cpp_ref_seq: 1 line(s)
+  fn build_live_story_json: 1 line(s)
+  fn decode_choice_branch_values: 1 line(s)
+  fn festa_attach_advice_hook_handler: 1 line(s)
+  fn festa_fusion_advice_hook_handler: 1 line(s)
+  fn story_try_choice_hook_handler: 1 line(s)
+  install_festa_advice_and_event_hooks: 3 line(s)
+===== unified/.merge-state/ci_patch2.py.log =====
+patched src/lib.rs: 1025435 -> 1034888 bytes
+  OM_TABLES: 2 line(s)
+  fn dump_omakase_tables: 1 line(s)
+  fn dump_omakase_dict: 1 line(s)
+  fn get_base_weight_hook: 1 line(s)
+  /api/ai/tables: 2 line(s)
+  /api/ai/weightcalls: 2 line(s)
+===== unified/.merge-state/ci_patch20.py.log =====
+patched src/lib.rs: 1135456 -> 1174856 bytes
+  fn mt_offsets: 2 line(s)
+  fn infer_blue_sparks: 1 line(s)
+  fn unhalve_over_1200: 1 line(s)
+  fn mt_peek_turn_state_fast: 1 line(s)
+  fn ensure_turn_ready: 1 line(s)
+  fn get_filter_data_list_hook: 1 line(s)
+  fn is_usable_training_hook: 1 line(s)
+  MT_BEST_WEIGHT: 2 line(s)
+  MT_SUPPRESS_WEIGHT: 2 line(s)
+  400015024: 1 line(s)
+  /api/ai/offsets: 2 line(s)
+  /api/ai/toggle: 3 line(s)
+  /api/ai/observe: 3 line(s)
+  /debug/findclass: 2 line(s)
+===== unified/.merge-state/ci_patch21.py.log =====
+patched src/lib.rs: 1174856 -> 1216397 bytes
+  fn mt_read_omakase_preference_skills: 1
+  fn mt_read_chara_skill_state: 1
+  fn mt_extract_live_event_choice_skills: 1
+  fn mt_event_skill_diag_json: 1
+  /api/ai/eventskill: 3
+  pref_tier2: 1
+  pref_tie_native: 1
+ci_patch21: all anchors ok
+===== unified/.merge-state/ci_patch23.py.log =====
+  decide() anchor: 1 处
+  decide() http anchor: 1 处
+patched src/lib.rs: 1216397 -> 1223298 bytes
+  fn mt_collect_partners: 1
+  fn mt_fix_person_dist: 1
+  partner_dist #: 1
+  mt_fix_person_dist(frame): 2
+ci_patch23: all anchors ok
+===== unified/.merge-state/ci_patch24.py.log =====
+patched src/matsuri_bridge.rs: 35851 -> 37260 bytes
+  need_init blocks: 1
+  init-ok blocks: 1
+patched src/lib.rs: 1223298 -> 1223889 bytes
+  bridge pub fn config_digest: 1
+  bridge MATSURI_CFG_OVERRIDE: 3
+  bridge distilled_overlay: 2
+  lib MT_CFG_DIGEST: 3
+  lib cfg_changed: 2
+ci_patch24: all anchors ok
+===== unified/.merge-state/ci_patch25.py.log =====
+ci_patch25: embedded-only AI; file-based manual weights disabled
+ci_patch27: OK  lib.rs 1222116 -> 1222096 字符（PENDING_REQ_BODY -> 有界 FIFO）
+ci_patch28: OK  lib.rs 1222096 -> 1223531 字符（安装预算 24 + 页权限自检）
+ci_patch29: OK  lib.rs 1223531 -> 1226074 字符（4 worker + 队列 32 + 503 背压）
+ci_patch30: OK  lib.rs 1226074 -> 1226283 字符（事件 hook 改为原函数优先）
+ci_patch31: OK  lib.rs 1226283 -> 1226501 字符（makemd5 / failure_rate 原函数优先）
+ci_patch32: OK  lib.rs 1226501 -> 1226691 字符（compress/exec_training 原函数优先）
+ci_patch33: OK  lib.rs 1226691 -> 1226600 字符（training hook 原函数优先）
+ci_patch34: OK
+ci_patch35: OK  lib.rs 1227521 -> 1228432 字符（/health 加 refactor 观测块）
+ci_patch36: OK  lib.rs 1228432 -> 1228850 字符，auth_capture.rs 14441 -> 14479 字符
+===== unified/.merge-state/ci_patch26.py.log =====
+ci_patch27: 已应用，跳过
+ci_patch28: 已应用，跳过
+ci_patch29: 已应用，跳过
+ci_patch30: 已应用，跳过
+ci_patch31: 已应用，跳过
+ci_patch32: 已应用，跳过
+ci_patch33: 已应用，跳过
+ci_patch35: 已应用，跳过
+ci_patch36: 已应用，跳过
+===== unified/.merge-state/ci_patch3.py.log =====
+patched src/lib.rs: 1034888 -> 1038199 bytes
+  WB_OVR_PATHS: 3 line(s)
+  Android/data/jp.co.cygames.umamusume/files/uma_so: 1 line(s)
+  fn wb_override_lookup: 1 line(s)
+  wb_override_lookup(arg0): 1 line(s)
+  /api/ai/override: 2 line(s)
+===== unified/.merge-state/ci_patch37.py.log =====
+::warning::ci_patch37: src/lib.rs:754: no immediately paired status statement; skipped
+::warning::ci_patch37: src/lib.rs:758: no immediately paired status statement; skipped
+::warning::ci_patch37: src/lib.rs:767: no immediately paired status statement; skipped
+::warning::ci_patch37: src/lib.rs:771: no immediately paired status statement; skipped
+::warning::ci_patch37: src/lib.rs:847: installation is not a standalone statement; skipped
+::warning::ci_patch37: src/lib.rs:1009: installation is not a standalone statement; skipped
+::warning::ci_patch37: src/lib.rs:1022: no immediately paired status statement; skipped
+::warning::ci_patch37: src/lib.rs:1031: no immediately paired status statement; skipped
+::warning::ci_patch37: src/lib.rs:1040: no immediately paired status statement; skipped
+::warning::ci_patch37: src/lib.rs:1068: installation is not a standalone statement; skipped
+::warning::ci_patch37: src/lib.rs:1100: installation is not a standalone statement; skipped
+::warning::ci_patch37: src/lib.rs:1130: installation is not a standalone statement; skipped
+::warning::ci_patch37: src/lib.rs:10952: unexpected format arguments; skipped
+::warning::ci_patch37: src/lib.rs:11000: unexpected format arguments; skipped
+::warning::ci_patch37: src/lib.rs:11030: unexpected format arguments; skipped
+::warning::ci_patch37: src/lib.rs:28505: no immediately paired status statement; skipped
+::warning::ci_patch37: src/lib.rs:28540: no immediately paired status statement; skipped
+===== unified/.merge-state/ci_patch39.py.log =====
+::warning::ci_patch39: mt_start_worker matches=1
+::warning::ci_patch39: worker closure matches=1
+::warning::ci_patch39: worker loop matches=1
+::warning::ci_patch39: idle branch matches=0
+::warning::ci_patch39: mt_recompute [three arguments] matches=1
+::warning::ci_patch39: identity gate [whole source] matches=1
+===== unified/.merge-state/ci_patch4.py.log =====
+patched src/lib.rs: 1038199 -> 1041042 bytes
+  fn find_method_entry: 1 line(s)
+  find_method_entry(class, "GetBaseWeight": 2 line(s)
+  fn method_entry_probe_json: 1 line(s)
+  /api/ai/entry: 2 line(s)
+===== unified/.merge-state/ci_patch40.py.log =====
+ 12|             Err(e) => e.replace('"', "'"),
+ 13|         })
+ 14|         .unwrap_or_else(|| "not_attempted".to_string());
+ 15|     match guard.as_ref() {
+ 16|         None => format!(
+ 17|             r#"{{"ok":false,"ready":false,"enabled":{},"observe_only":{},"data_root":"{}","data_init":"{}"}}"#,
+ 18|             is_enabled(),
+ 19|             is_observe_only(),
+ 20|             json_escape(DATA_ROOT),
+ 21|             json_escape(&data_init)
+ 22|         ),
+ 23|         Some(b) => {
+ 24|             let (turn, chosen, kind, note, desc, tag) = match &b.last {
+ 25|                 Some(d) => (
+ 26|                     d.turn,
+ 27|                     d.chosen,
+ 28|                     d.kind,
+ 29|                     d.note.clone(),
+ 30|                     d.action_desc.clone(),
+===== END status_json =====
+===== unified/.merge-state/ci_patch5.py.log =====
+patched src/lib.rs: 1041042 -> 1046267 bytes
+  fn mt_recompute: 1 line(s)
+  fn mt_weight_for_arg: 1 line(s)
+  fn mt_json: 1 line(s)
+  mt_weight_for_arg(arg0): 1 line(s)
+  /api/ai/matsuri: 2 line(s)
+===== unified/.merge-state/ci_patch6.py.log =====
+patched src/lib.rs: 1046267 -> 1049645 bytes
+  struct MtIdentity: 1 line(s)
+  fn mt_read_identity: 1 line(s)
+  fn mt_deck_json: 1 line(s)
+  mt_read_identity(): 3 line(s)
+  /api/ai/deck: 2 line(s)
+===== unified/.merge-state/ci_patch7.py.log =====
+patched src/lib.rs: 1049645 -> 1053448 bytes
+  fn mt_deck_raw_json: 1 line(s)
+  as_value_inline128: 1 line(s)
+  as_ref_ptr: 1 line(s)
+  /api/ai/deckraw: 2 line(s)
+===== unified/.merge-state/ci_patch8.py.log =====
+patched src/lib.rs: 1053448 -> 1053579 bytes
+  read_obscured_int_at(e, 16): 6 line(s)
+  read_obscured_int_at(e, 36): 7 line(s)
+  read_obscured_int_at(e, 56): 4 line(s)
+  seq_item(arr, i): 2 line(s)
+===== unified/.merge-state/ci_patch9.py.log =====
+patched src/lib.rs: 1053579 -> 1054651 bytes
+  fn mt_start_worker: 1 line(s)
+  matsuri-worker: 2 line(s)
+  mt_start_worker();: 1 line(s)
+  mt_recompute() 直接调用点: 0（应为 1，仅 worker 内）
+
+########## /tmp/03-orphans.txt ##########
+lib.rs 已声明 12 个模块：auth_capture, rng_consumption_probe, decisor_async, matsuri_scorer, race_filter, ui_rename, signal_guard, ffi_guard, inflight, hook_registry, layout, matsuri_bridge
+
+src/ 下共 18 个文件，未声明 6 个：
+  - factor_index_badge             14227 字节   被 lib.rs 引用 0 次
+  - keychain_source_observer        7157 字节   被 lib.rs 引用 0 次
+  - protocol_send_discovery         8464 字节   被 lib.rs 引用 0 次
+  - signup_plaintext               11225 字节   被 lib.rs 引用 0 次
+  - training_anim_skip              7128 字节   被 lib.rs 引用 0 次
+  - unified_log                    13451 字节   被 lib.rs 引用 0 次
+
+########## /tmp/04-gates.txt ##########
+GATE  LEVEL  CHECK                              DETAIL
+----------------------------------------------------------------------------------------------------------------
+G1    PASS   release panic 策略                   panic = "unwind"（panic 可被 catch_unwind 截住）
+G2    PASS   不得主动 abort                         无 process::abort
+G3    PASS   SIGSEGV 兜底冷却                       COOLDOWN=600s（≥300s，崩溃循环不会刷屏拖死）
+G4    FAIL   信号劫持范围                             出现 SIGABRT/SIGFPE 2 处：劫持它们会吞掉真正的断言失败
+G5    FAIL   hook 走 hook_guard!                 lib.rs 里 0 处 hook_guard!：观测逻辑 panic 会直接穿过 extern "C"
+G5b   INFO   裸 catch_unwind 计数                  0 处 is_err() 式判定（多为观测专用，可接受）
+G6    PASS   worker 活跃门                         MT_LAST_HIT 存在：标题画面/结算界面 worker 不动游戏内存
+G6b   PASS   worker 线程名                         matsuri-worker 具名线程存在
+G7    PASS   Character 类校验                      读字段前校验 klass 名，挡住已释放/被复用对象
+G8    WARN   端点重复注册                             122 个路径出现多次：/api/ai/audit×2, /api/ai/decide×2, /api/ai/deck×2, /api/ai/deckraw×2, /api/ai/entry×2, /api/ai/eventskill×2, /api/ai/frame×2, /api/ai/hooks×2, /api/ai/init×2, /api/ai/matsuri×2, /api/ai/observe×3, /api/ai/offsets×2（可能是客户端拼 URL + 服务端注册，也可能真的重复注册）
+G9    WARN   signal_guard 接入                    已声明，调用点 0 处（声明了但没调用，等于没兜底）
+G10   INFO   panic 型宏用量                         panic!=0 unreachable!=0 todo/unimpl=0 .unwrap()=108
+G11   INFO   Data::init 位置                      lib.rs 引用 Data::init 1 处（历史要求：不得在渲染线程解析 7.3MB）
+----------------------------------------------------------------------------------------------------------------
+PASS=6  WARN=2  FAIL=2
+::error::no_crash_gates: G4 信号劫持范围 —— 出现 SIGABRT/SIGFPE 2 处：劫持它们会吞掉真正的断言失败
+::error::no_crash_gates: G5 hook 走 hook_guard! —— lib.rs 里 0 处 hook_guard!：观测逻辑 panic 会直接穿过 extern "C"
+GATES_RC=1
+
+########## /tmp/05-anchors.txt ##########
+== 模块声明 ==
+23:mod auth_capture;
+24:mod rng_consumption_probe;
+25:mod decisor_async;
+26:mod matsuri_scorer;
+27:mod race_filter;
+28:mod ui_rename;
+29:mod signal_guard;
+30:mod ffi_guard;
+31:mod inflight;
+32:mod hook_registry;
+33:mod layout;
+35:mod matsuri_bridge;
+
+== 顶层 fn（前 120 个）==
+218:fn endpoint_list_json() -> String {
+436:fn ui_norm(x: &str) -> String {
+443:unsafe fn ui_zh_lookup(s: &str) -> Option<&'static str> {
+470:fn ui_zh_enabled() -> bool {
+484:unsafe fn zh_string_keepalive(zh: &str) -> *mut c_void {
+507:unsafe fn make_il2cpp_string(s: &str) -> *mut c_void {
+555:unsafe fn ui_translate(value: *mut c_void) -> *mut c_void {
+608:fn ui_hook_log(msg: String) {
+624:fn flog(cat: &str, msg: &str) {
+651:fn flog_tail(max_lines: usize) -> String {
+671:fn ts_value() -> f32 {
+745:unsafe fn install_timescale_hooks() {
+788:fn dur_value() -> f32 {
+825:unsafe fn install_duration_hook() {
+869:fn cutin_now_ms() -> u64 {
+876:fn cutin_push(ev: &'static str, info: String) {
+986:unsafe fn install_cutin_trace() {
+1050:unsafe fn install_ui_text_hook() {
+1168:fn sniff_timestamp_ms() -> u64 {
+1175:fn sniff_path(url: &str) -> String {
+1187:unsafe fn push_sniff_metadata(
+1248:fn hook_log(msg: &str) {
+1262:fn set_hook_status(name: &str, status: &str) {
+1316:unsafe fn read_il2cpp_string(s: *const c_void) -> String {
+1346:    fn defaults() -> Self {
+1357:    fn push_addr(&self) -> String {
+1362:    fn from_json(data: &str) -> Option<Self> {
+1416:    fn to_json(&self) -> String {
+1437:unsafe fn get_config() -> &'static PluginConfig {
+1444:unsafe fn update_config(new_cfg: PluginConfig) {
+1452:unsafe fn log_snapshot(source: &str, data: &str) {
+1464:unsafe fn get_training_log() -> String {
+1516:fn to_cstr(s: &str) -> CString {
+1520:unsafe fn ura_log(level: i32, msg: &str) {
+1532:unsafe fn ura_notify(msg: &str) {
+1545:    fn sys_signal(signum: i32, handler: usize) -> usize;
+1547:    fn sys_open(pathname: *const i8, flags: i32, mode: i32) -> i32;
+1549:    fn sys_write(fd: i32, buf: *const u8, count: usize) -> isize;
+1551:    fn sys_close(fd: i32) -> i32;
+1553:    fn sys_raise(sig: i32) -> i32;
+1555:    fn sys_system(cmd: *const i8) -> i32;
+1557:    fn sys_sigsetjmp(env: *mut u8, savemask: i32) -> i32;
+1559:    fn sys_siglongjmp(env: *const u8, val: i32) -> !;
+1561:    fn sys_gettid() -> i32;
+1563:    fn sys_clock_gettime(clk_id: i32, tp: *mut [i64; 2]) -> i32;
+1575:    fn as_mut_ptr(&mut self) -> *mut u8 {
+1579:    fn as_ptr(&self) -> *const u8 {
+1591:fn sigsegv_arm() {
+1598:fn sigsegv_disarm() {
+1604:fn is_valid_user_ptr(p: *const c_void) -> bool {
+1610:unsafe fn ensure_il2cpp_thread_attached() {
+1751:fn init_crash_handler() {
+1770:fn log_predict_step(msg: &str) {
+1807:fn clear_predict_log() {
+1824:fn read_crash_log() -> String {
+1839:fn base64_encode(data: &[u8]) -> String {
+1862:fn read_github_token() -> String {
+1873:fn boot_trace(step: &str) {
+1926:fn upload_file_to_repo(local_path: &str, repo_name: &str) {
+1954:fn check_and_upload_crash_log() {
+1990:fn save_endpoint_log(endpoint: &str, data: &str) {
+2010:fn upload_all_logs() -> String {
+2061:unsafe fn get_image() -> *const c_void {
+2081:unsafe fn find_class(image: *const c_void, ns: *const c_char, name: *const c_char) -> *mut c_void {
+2091:unsafe fn find_class_by_short_name(image: *const c_void, class_name: &str) -> *mut c_void {
+2132:unsafe fn find_class_by_iteration(image: *const c_void, class_name: &str) -> *mut c_void {
+2166:unsafe fn find_class_global(namespace: &str, class_name: &str) -> *mut c_void {
+2212:unsafe fn get_class_name_from_pointer(klass: *mut c_void) -> String {
+2232:unsafe fn get_object_class_name(obj: *const c_void) -> String {
+2240:unsafe fn get_singleton(class: *mut c_void) -> *const c_void {
+2250:unsafe fn read_field_ptr(
+2282:unsafe fn read_field_value(
+2338:unsafe fn resolve_il2cpp_symbol(name: &str) -> *mut c_void {
+2355:unsafe fn call_getter_on_instance(
+2412:unsafe fn call_getter_ref(
+2422:unsafe fn call_getter_int(class: *mut c_void, instance: *const c_void, method_name: &str) -> i32 {
+2439:unsafe fn call_getter_bool(class: *mut c_void, instance: *const c_void, method_name: &str) -> bool {
+2447:unsafe fn call_getter_int_with_arg(
+2525:unsafe fn call_getter_obscured_int(
+2570:unsafe fn read_obscured_int_at(obj: *const c_void, field_offset: i32) -> i32 {
+2581:unsafe fn read_ptr_at(obj: *const c_void, field_offset: i32) -> *mut c_void {
+2591:unsafe fn read_int_at(obj: *const c_void, field_offset: i32) -> i32 {
+2602:unsafe fn read_inline_obscured_int_array(arr: *const c_void) -> Vec<i32> {
+2619:unsafe fn read_il2cpp_int_list(list_ptr: *const c_void) -> Vec<i32> {
+2643:unsafe fn get_class_from_object(obj: *const c_void) -> *mut c_void {
+2652:unsafe fn read_obscured_int_from_obj(obj: *const c_void, field_name: &str) -> i32 {
+2667:unsafe fn read_obscured_int_array(
+2723:unsafe fn read_array_element_details(
+2781:unsafe fn find_scenario_getter_by_metadata(chara_class: *mut c_void) -> Option<String> {
+2849:unsafe fn try_get_scenario_obj(
+2923:unsafe fn read_scenario_detail() -> String {
+3664:unsafe fn enumerate_all_classes(search: &str) -> String {
+3766:unsafe fn scan_il2cpp_classes() -> String {
+3811:unsafe fn find_all_singletons() -> String {
+3853:unsafe fn read_training_data() -> String {
+3922:unsafe fn process_single_mode_data(
+4000:unsafe fn read_chara_data(
+4137:unsafe fn enumerate_class_fields(class: *mut c_void) -> String {
+4271:unsafe fn find_field_offset(class: *mut c_void, field_name: &str) -> i32 {
+4394:unsafe fn cached_find_field_offset(class: *mut c_void, field_name: &str) -> i32 {
+4423:unsafe fn read_ramen_scalar_fields(
+4491:unsafe fn enumerate_class_methods(class: *mut c_void) -> String {
+4609:unsafe fn find_method_in_all_classes(method_name: &str) -> String {
+4671:fn chara_effect_name(id: i32) -> (&'static str, &'static str) {
+4693:fn effects_to_buffs_json(effect_ids: &[i32]) -> String {
+4722:fn breeders_buff_desc(group_type: i32, level: i32) -> (&'static str, String) {
+5023:fn support_card_command_id_to_training_id(command_id: i32) -> Option<i32> {
+5032:fn normalize_training_command_id(command_id: i32) -> Option<i32> {
+5059:unsafe fn seq_len(p: *const c_void) -> usize {
+5067:unsafe fn seq_item(p: *const c_void, i: usize) -> *mut c_void {
+5117:fn compute_score(speed: i32, stamina: i32, power: i32, guts: i32, wiz: i32) -> i32 {
+5137:fn status_soft_function(x: f64, reserve: f64) -> f64 {
+5149:fn vital_evaluation(vital: i32, max_vital: i32) -> f64 {
+5162:fn calculate_max_vital_eq(turn: i32, max_vital: i32) -> i32 {
+5182:fn cmd_id_to_train_idx(cmd_id: i32) -> Option<usize> {
+5208:fn evaluate_ai(
+5449:fn ai_result_to_json(r: &AiResult) -> String {
+5473:unsafe fn read_chara_skills(
+5583:unsafe fn read_skill_tips(
+5661:fn compute_skill_eval(skills: &[(i32, i32)]) -> (i32, i32, String) {
+grep: write error: Broken pipe
+
+== 端点/路由出现的行（前 80 行）==
+grep: hachimi_ura_plugin/src/lib.rs: binary file matches
+42:    "/action/latest",
+43:    "/api/auth/clear",
+44:    "/api/auth/handshake",
+45:    "/api/auth/headers",
+46:    "/api/auth/status",
+47:    "/api/auth/targets",
+48:    "/api/auth/toggle",
+49:    "/api/event/choices",
+50:    "/api/event/clear",
+51:    "/api/event/observations",
+52:    "/api/event/observations/clear",
+56:    "/api/rng/consumption",
+57:    "/api/rng/consumption/clear",
+58:    "/api/rng/consumption/context",
+59:    "/api/rng/consumption/status",
+60:    "/api/rng/consumption/toggle",
+61:    "/api/sniff",
+62:    "/api/sniff/clear",
+63:    "/api/sniff/diag",
+64:    "/api/sniff/metadata",
+65:    "/api/sniff/status",
+66:    "/api/sniff/toggle",
+67:    "/api/sniff/unity",
+68:    "/carddb",
+69:    "/classes",
+70:    "/classes/search/keyword",
+71:    "/config",
+73:    "/data",
+74:    "/debug/all",
+75:    "/debug/breeders",
+76:    "/debug/cmdinfo",
+77:    "/debug/crashlog",
+78:    "/debug/download_table",
+79:    "/debug/dump",
+80:    "/debug/dumpclass",
+81:    "/debug/event_reward_targets",
+82:    "/debug/file_dl",
+83:    "/debug/file_range_hex",
+84:    "/debug/file_scan_hex",
+85:    "/debug/gauge",
+87:    "/debug/global_metadata_probe",
+88:    "/debug/hint_gain",
+89:    "/debug/hookdiag",
+90:    "/debug/hooklog",
+91:    "/debug/laststep",
+92:    "/debug/maps_list",
+93:    "/debug/mdb_all_tables",
+94:    "/debug/mdb_schema_dump",
+95:    "/debug/mem_maps",
+96:    "/debug/mem_scan_hex",
+97:    "/debug/mem_scan_sqlite",
+98:    "/debug/mem_scan_zdict",
+99:    "/debug/meta_dump",
+100:    "/debug/params",
+101:    "/debug/paramsincdec",
+102:    "/debug/private_file_dl",
+103:    "/debug/private_file_inventory",
+104:    "/debug/push_table",
+105:    "/debug/race_random_program_exact",
+106:    "/debug/ramen_dataset_path",
+107:    "/debug/ramen_formula_targets",
+108:    "/debug/ramen_participants",
+109:    "/debug/ramen_planner_state",
+110:    "/debug/ramen_region_select",
+111:    "/debug/ramen_transition",
+112:    "/debug/ramenfields",
+113:    "/debug/ramengains",
+114:    "/debug/rameninfo",
+115:    "/debug/resource_crypto_symbols",
+116:    "/debug/resource_db_keys",
+117:    "/debug/resource_file_dl",
+118:    "/debug/resource_meta_dl",
+119:    "/debug/resource_meta_key",
+120:    "/debug/resource_meta_probe",
+121:    "/debug/resource_meta_schema",
+122:    "/debug/resource_reads",
+123:    "/debug/resource_storage",
+124:    "/debug/sc_effect",
+125:    "/debug/storydata",
+126:    "/debug/table",
+
+== 初始化候选 ==
+grep: hachimi_ura_plugin/src/lib.rs: binary file matches
+745:unsafe fn install_timescale_hooks() {
+825:unsafe fn install_duration_hook() {
+986:unsafe fn install_cutin_trace() {
+1050:unsafe fn install_ui_text_hook() {
+1751:fn init_crash_handler() {
+7191:unsafe fn install_selector_hooks() -> String {
+10931:unsafe fn install_festa_advice_and_event_hooks() {
+11066:unsafe fn install_filter_and_usable_hooks(image: *const c_void, weight_repo_cls: *mut c_void) {
+11181:unsafe fn install_weight_hook() -> String {
+
+== 线程/worker ==
+grep: hachimi_ura_plugin/src/lib.rs: binary file matches
+8054:static MT_LAST_HIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+8377:    let spawned = std::thread::Builder::new()
+8378:        .name("matsuri-worker".into())
+8392:                let last = MT_LAST_HIT.load(Relaxed);
+8696:    MT_LAST_HIT.store(wb_now_ms(), Relaxed);
+13493:        let _ = std::thread::Builder::new()
+13552:    std::thread::spawn(|| {
+13579:        std::thread::spawn(|| {
+
+== signal_guard / ffi_guard 调用点 ==
+grep: hachimi_ura_plugin/src/lib.rs: binary file matches
+
+########## lib.rs 现状 ##########
+  31086 1258356 hachimi_ura_plugin/src/lib.rs

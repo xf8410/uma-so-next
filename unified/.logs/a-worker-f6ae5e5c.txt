@@ -1,0 +1,44 @@
+        .spawn(|| {
+            // ci_patch39: worker_start
+            static CI_PATCH39_WORKER_START: ::std::sync::atomic::AtomicUsize =
+                ::std::sync::atomic::AtomicUsize::new(0);
+            CI_PATCH39_WORKER_START.fetch_add(1, ::std::sync::atomic::Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let mut last_wake_seq: u64 = 0;
+            loop {
+                // ci_patch39: worker_loop
+                static CI_PATCH39_WORKER_LOOP: ::std::sync::atomic::AtomicUsize =
+                    ::std::sync::atomic::AtomicUsize::new(0);
+                CI_PATCH39_WORKER_LOOP.fetch_add(1, ::std::sync::atomic::Ordering::Relaxed);
+                // ci_patch42: heartbeat —— 每 60s 一条自检摘要进统一日志
+                {
+                    static UL_HB_LAST: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(0);
+                    let __ul_now = wb_now_ms();
+                    if __ul_now.saturating_sub(UL_HB_LAST.load(Relaxed)) > 60_000 {
+                        UL_HB_LAST.store(__ul_now, Relaxed);
+                        crate::unified_log::heartbeat();
+                    }
+                }
+                let last = MT_LAST_HIT.load(Relaxed);
+                let idle = last == 0 || wb_now_ms().saturating_sub(last) > 60_000;
+                if idle {
+                    let (mu, cv) = mt_wake_pair();
+                    if let Ok(guard) = mu.lock() {
+                        if *guard == last_wake_seq {
+                            let (g2, _) = cv
+                                .wait_timeout(guard, std::time::Duration::from_millis(1000))
+                                .unwrap_or_else(|e| e.into_inner());
+                            last_wake_seq = *g2;
+                        } else {
+                            last_wake_seq = *guard;
+                        }
+                    }
+                    continue;
+                }
+
+                let (cur_turn, cur_epoch, cur_hash) = unsafe { mt_peek_turn_state_protected() };
+                if cur_turn >= 0 {
+                    MT_PEEKED_TURN.store(cur_turn, Release);
+                }
+                if cur_epoch > 0 {

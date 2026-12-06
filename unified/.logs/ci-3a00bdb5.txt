@@ -1,0 +1,196 @@
+# build-unified-so 失败自诊 sha=3a00bdb5 2026-12-04T13:48:15Z
+features=--features matsuri gate_mode=strict
+
+## cargo check 里的 error（最多 40 条）
+
+## cargo check 尾部 120
+
+[1m[91merror[E0119][0m[1m: conflicting implementations of trait `StructuralPartialEq` for type `JournalRow`[0m
+     [1m[94m--> [0msrc/lib.rs:31083:16
+      [1m[94m|[0m
+[1m[94m31061[0m [1m[94m|[0m #[derive(Clone,PartialEq)]
+      [1m[94m|[0m                [1m[94m---------[0m [1m[94mfirst implementation here[0m
+[1m[94m...[0m
+[1m[94m31083[0m [1m[94m|[0m #[derive(Clone,PartialEq)]
+      [1m[94m|[0m                [1m[91m^^^^^^^^^[0m [1m[91mconflicting implementation for `JournalRow`[0m
+
+[1m[91merror[E0119][0m[1m: conflicting implementations of trait `PartialEq` for type `JournalRow`[0m
+     [1m[94m--> [0msrc/lib.rs:31083:16
+      [1m[94m|[0m
+[1m[94m31061[0m [1m[94m|[0m #[derive(Clone,PartialEq)]
+      [1m[94m|[0m                [1m[94m---------[0m [1m[94mfirst implementation here[0m
+[1m[94m...[0m
+[1m[94m31083[0m [1m[94m|[0m #[derive(Clone,PartialEq)]
+      [1m[94m|[0m                [1m[91m^^^^^^^^^[0m [1m[91mconflicting implementation for `JournalRow`[0m
+
+[1m[33mwarning[0m[1m: unnecessary `unsafe` block[0m
+   [1m[94m--> [0msrc/hook_registry.rs:105:18
+    [1m[94m|[0m
+[1m[94m105[0m [1m[94m|[0m         let ok = unsafe { be.install(target as *mut c_void, repl, &mut orig as *mut _) };
+    [1m[94m|[0m                  [1m[33m^^^^^^[0m [1m[33munnecessary `unsafe` block[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m[1m: unnecessary `unsafe` block[0m
+   [1m[94m--> [0msrc/hook_registry.rs:107:21
+    [1m[94m|[0m
+[1m[94m107[0m [1m[94m|[0m             let _ = unsafe { be.uninstall(target as *mut c_void) };
+    [1m[94m|[0m                     [1m[33m^^^^^^[0m [1m[33munnecessary `unsafe` block[0m
+
+[1m[33mwarning[0m[1m: unnecessary `unsafe` block[0m
+   [1m[94m--> [0msrc/hook_registry.rs:123:25
+    [1m[94m|[0m
+[1m[94m123[0m [1m[94m|[0m                 let _ = unsafe { be.uninstall(t as *mut c_void) };
+    [1m[94m|[0m                         [1m[33m^^^^^^[0m [1m[33munnecessary `unsafe` block[0m
+
+[1m[33mwarning[0m[1m: unused variable: `chara_id`[0m
+    [1m[94m--> [0msrc/lib.rs:4042:9
+     [1m[94m|[0m
+[1m[94m4042[0m [1m[94m|[0m     let chara_id = call_getter_int(chara_data_class, chara_obj, "get_CardId");
+     [1m[94m|[0m         [1m[33m^^^^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_chara_id`[0m
+     [1m[94m|[0m
+     [1m[94m= [0m[1mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m[1m: unused variable: `ramen_gauge_gains`[0m
+    [1m[94m--> [0msrc/lib.rs:5230:5
+     [1m[94m|[0m
+[1m[94m5230[0m [1m[94m|[0m     ramen_gauge_gains: &std::collections::HashMap<i32, i32>, // 各训练素材进度增益
+     [1m[94m|[0m     [1m[33m^^^^^^^^^^^^^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_ramen_gauge_gains`[0m
+
+[1m[33mwarning[0m[1m: unused variable: `next_turn_race`[0m
+    [1m[94m--> [0msrc/lib.rs:5232:5
+     [1m[94m|[0m
+[1m[94m5232[0m [1m[94m|[0m     next_turn_race: bool, // 下回合是否比赛回合 [MDB single_mode_turn]
+     [1m[94m|[0m     [1m[33m^^^^^^^^^^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_next_turn_race`[0m
+
+[1m[33mwarning[0m[1m: unused variable: `api`[0m
+     [1m[94m--> [0msrc/lib.rs:18783:9
+      [1m[94m|[0m
+[1m[94m18783[0m [1m[94m|[0m     let api = &*API;
+      [1m[94m|[0m         [1m[33m^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_api`[0m
+
+[1m[33mwarning[0m[1m: unused variable: `api`[0m
+     [1m[94m--> [0msrc/lib.rs:18807:9
+      [1m[94m|[0m
+[1m[94m18807[0m [1m[94m|[0m     let api = &*API;
+      [1m[94m|[0m         [1m[33m^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_api`[0m
+
+[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+     [1m[94m--> [0msrc/lib.rs:19951:9
+      [1m[94m|[0m
+[1m[94m19951[0m [1m[94m|[0m     let mut dream_overflow = false;
+      [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^^^^^^^^^^[0m
+      [1m[94m|[0m         [1m[94m|[0m
+      [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+      [1m[94m|[0m
+      [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m[1m: value assigned to `min_level` is never read[0m
+     [1m[94m--> [0msrc/lib.rs:20127:9
+      [1m[94m|[0m
+[1m[94m20127[0m [1m[94m|[0m         min_level = 0;
+      [1m[94m|[0m         [1m[33m^^^^^^^^^^^^^[0m
+      [1m[94m|[0m
+      [1m[94m= [0m[1mhelp[0m: maybe it is overwritten before being read?
+      [1m[94m= [0m[1mnote[0m: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m[1m: value assigned to `all_events_count` is never read[0m
+     [1m[94m--> [0msrc/lib.rs:27621:37
+      [1m[94m|[0m
+[1m[94m27621[0m [1m[94m|[0m       let mut all_events_count: i32 = 0;
+      [1m[94m|[0m                                       [1m[33m^[0m [1m[33mthis value is reassigned later and never used[0m
+[1m[94m...[0m
+[1m[94m27660[0m [1m[94m|[0m [1m[94m/[0m             all_events_count = conn
+[1m[94m27661[0m [1m[94m|[0m [1m[94m|[0m                 .query_row("SELECT COUNT(*) FROM single_mode_story_data", [], |r| {
+[1m[94m27662[0m [1m[94m|[0m [1m[94m|[0m                     r.get(0)
+[1m[94m27663[0m [1m[94m|[0m [1m[94m|[0m                 })
+[1m[94m27664[0m [1m[94m|[0m [1m[94m|[0m                 .unwrap_or(0);
+      [1m[94m|[0m [1m[94m|_____________________________-[0m [1m[94m`all_events_count` is overwritten here before the previous value is read[0m
+
+[1m[33mwarning[0m[1m: unused variable: `ds_class`[0m
+     [1m[94m--> [0msrc/lib.rs:28150:9
+      [1m[94m|[0m
+[1m[94m28150[0m [1m[94m|[0m     let ds_class = get_class_from_object(ds_obj);
+      [1m[94m|[0m         [1m[33m^^^^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_ds_class`[0m
+
+[1m[33mwarning[0m[1m: unused variable: `is_literal`[0m
+     [1m[94m--> [0msrc/lib.rs:29174:13
+      [1m[94m|[0m
+[1m[94m29174[0m [1m[94m|[0m         let is_literal = match field_get_flags {
+      [1m[94m|[0m             [1m[33m^^^^^^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_is_literal`[0m
+
+[1mSome errors have detailed explanations: E0119, E0428.[0m
+[1mFor more information about an error, try `rustc --explain E0119`.[0m
+[1m[33mwarning[0m: `hachimi_ura` (lib) generated 15 warnings
+[1m[33mwarning[0m: hachimi_ura@3.29.1: SO embedded AI: umaai-matsuri=753b9d6ed5b8be133f4aaf5dbcd704f4e4610ad9 umaai-next=b2a97bcfd9b3a7ea715aa2b9504875f88e1542db
+[1m[91merror[0m: could not compile `hachimi_ura` (lib) due to 6 previous errors; 15 warnings emitted
+
+## cargo build 尾部 120
+
+## 链
+        | ci_patch34: OK
+        | ci_patch35: OK  lib.rs 1227521 -> 1228432 字符（/health 加 refactor 观测块）
+        | ci_patch36: OK  lib.rs 1228432 -> 1228850 字符，auth_capture.rs 14441 -> 14479 字符
+[  0.1s] ci_patch26.py      rc=0
+        | ci_patch31: 已应用，跳过
+        | ci_patch32: 已应用，跳过
+        | ci_patch33: 已应用，跳过
+        | ci_patch35: 已应用，跳过
+        | ci_patch36: 已应用，跳过
+[  0.3s] ci_patch37.py      rc=0
+        | ::warning::ci_patch37: src/lib.rs:10952: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11000: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11030: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:28505: no immediately paired status statement; skipped
+        | ::warning::ci_patch37: src/lib.rs:28540: no immediately paired status statement; skipped
+[  0.1s] ci_patch39.py      rc=0
+        | ::warning::ci_patch39: worker closure matches=1
+        | ::warning::ci_patch39: worker loop matches=1
+        | ::warning::ci_patch39: idle branch matches=0
+        | ::warning::ci_patch39: mt_recompute [three arguments] matches=1
+        | ::warning::ci_patch39: identity gate [whole source] matches=1
+[  0.0s] ci_patch40.py      rc=0
+        |  27|                     d.chosen,
+        |  28|                     d.kind,
+        |  29|                     d.note.clone(),
+        |  30|                     d.action_desc.clone(),
+        | ===== END status_json =====
+自检：11 条锚点全部命中
+
+总装完成：lib.rs 1258356 字节
+
+## 42
+  mod: 已挂上 mod unified_log;
+  install: 已插入函数开头
+  chain: 已插入函数末尾
+  heartbeat: 已插入 worker loop（502 个字符）
+patched src/lib.rs: 1237236 -> 1238064 bytes
+
+## 门禁
+
+## vendor
+umaai-tools
+umaai-update
+umasim
+'vendor/matsuri/data/constants.json' -> 'vendor/gamedata/constants.json'
+'vendor/matsuri/data/umaDB.json' -> 'vendor/gamedata/umaDB.json'
+'vendor/matsuri/data/cardDB.json' -> 'vendor/gamedata/cardDB.json'
+'vendor/matsuri/data/events.json' -> 'vendor/gamedata/events.json'
+'vendor/matsuri/data/text_data_dict.json' -> 'vendor/gamedata/text_data_dict.json'
+'vendor/matsuri/data/manifest.json' -> 'vendor/gamedata/manifest.json'
+From https://github.com/umaai-project/umaai-matsuri
+ * branch            753b9d6ed5b8be133f4aaf5dbcd704f4e4610ad9 -> FETCH_HEAD
+HEAD is now at 753b9d6 fix(ai): satisfy clippy needless_range_loop in actual_action.rs
+From https://github.com/umaai-project/umaai-next
+ * branch            b2a97bcfd9b3a7ea715aa2b9504875f88e1542db -> FETCH_HEAD
+Android Matsuri: 753b9d6ed5b8be133f4aaf5dbcd704f4e4610ad9
+factor_index_badge_3.28.13_select_badge.rs
+gamedata
+lib_3.28.16_reshooks.rs
+matsuri
+matsuri-ai
+matsuri-cli
+matsuri-core
+matsuri-launcher
+matsuri-sim
+matsuri-tools

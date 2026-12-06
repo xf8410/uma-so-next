@@ -1,0 +1,64 @@
+    std::sync::atomic::AtomicBool::new(false);
+
+fn mt_start_worker() {
+    use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+    if MT_WORKER_ON.swap(true, Relaxed) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("matsuri-worker".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            // ci_patch39: worker_start
+            static CI_PATCH39_WORKER_START: ::std::sync::atomic::AtomicUsize =
+                ::std::sync::atomic::AtomicUsize::new(0);
+            CI_PATCH39_WORKER_START.fetch_add(1, ::std::sync::atomic::Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let mut last_wake_seq: u64 = 0;
+            loop {
+                // ci_patch39: worker_loop
+                static CI_PATCH39_WORKER_LOOP: ::std::sync::atomic::AtomicUsize =
+                    ::std::sync::atomic::AtomicUsize::new(0);
+                CI_PATCH39_WORKER_LOOP.fetch_add(1, ::std::sync::atomic::Ordering::Relaxed);
+                let last = MT_LAST_HIT.load(Relaxed);
+                let idle = last == 0 || wb_now_ms().saturating_sub(last) > 60_000;
+                if idle {
+                    let (mu, cv) = mt_wake_pair();
+                    if let Ok(guard) = mu.lock() {
+                        if *guard == last_wake_seq {
+                            let (g2, _) = cv
+                                .wait_timeout(guard, std::time::Duration::from_millis(1000))
+                                .unwrap_or_else(|e| e.into_inner());
+                            last_wake_seq = *g2;
+                        } else {
+                            last_wake_seq = *guard;
+                        }
+                    }
+                    continue;
+                }
+
+                let (cur_turn, cur_epoch, cur_hash) = unsafe { mt_peek_turn_state_protected() };
+                if cur_turn >= 0 {
+                    MT_PEEKED_TURN.store(cur_turn, Release);
+                }
+                if cur_epoch > 0 {
+                    MT_PEEKED_EPOCH.store(cur_epoch, Release);
+                }
+                if cur_hash != 0 {
+                    MT_PEEKED_HASH.store(cur_hash, Release);
+                }
+                let cached_turn = MT_TURN.load(Acquire);
+                let cached_epoch = MT_EPOCH_ID.load(Acquire);
+                let cached_hash = MT_STATE_HASH.load(Acquire);
+                let state = MT_STATE.load(Acquire);
+                let hash_changed = cur_hash != 0 && cached_hash != 0 && cur_hash != cached_hash;
+
+                let is_wanted = cur_turn >= 0
+                    && MT_WANTED_TURN.load(Acquire) == cur_turn
+                    && (cur_epoch <= 0 || MT_WANTED_EPOCH.load(Acquire) == cur_epoch);
+                let defer_speculative = matsuri_bridge::ready()
+                    && cur_turn >= 0
+                    && is_turn_start_event_turn(cur_turn)
+                    && !is_wanted;
+
+                let need_run = !matsuri_bridge::ready()

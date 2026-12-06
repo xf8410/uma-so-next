@@ -1,0 +1,40 @@
+{
+ "captured_at": "2026-12-05T21:48+08:00",
+ "source": "uma-so plugin 3.30.0 /api/sniff/metadata, 游戏运行期真实流量",
+ "tool_start_session_response": {
+  "data_headers": {
+   "viewer_id": 541816716,
+   "servertime": 1796478431,
+   "server_list": {
+    "resource_server": "prd-storage-app-umamusume.akamaized.net/dl/",
+    "resource_server_cf": "prd-storage-app-umamusume.akamaized.net/dl/",
+    "resource_server_login": "prd-storage-app-umamusume.akamaized.net/dl/",
+    "resource_server_ingame": "prd-storage-game-umamusume.akamaized.net/dl/"
+   }
+  },
+  "data": {
+   "is_tutorial": false,
+   "resource_version": "10021510:TXjBqNhXf4Q6"
+  }
+ },
+ "observed_api_calls": [
+  "tool/start_session",
+  "load/index",
+  "mission/index",
+  "mission/receive",
+  "gacha/index",
+  "payment/item_list",
+  "payment/send_log",
+  "note/save_voice",
+  "support_card/get_extend_master_info"
+ ],
+ "key_finding": "客户端本次运行完全没有请求 manifests/manifestdat，也没有请求 CDN 的 Manifest/*。原因：本地资源版本与 resource_version 一致，整段清单同步被跳过。",
+ "implication": "要让客户端去拿清单，必须触发一次数据检查（游戏内「データダウンロード」界面），或让本地版本号失配。",
+ "probed_dead_urls": [
+  "https://prd-storage-app-umamusume.akamaized.net/dl//manifests/manifestdat/10021510/TXjBqNhXf4Q6 -> 404",
+  "…/dl//manifests/manifestdat/TXjBqNhXf4Q6 -> 404",
+  "…/dl//manifests/manifestdat/Android/TXjBqNhXf4Q6 -> 404",
+  "…/dl//manifests/manifestdat/{带冒号的 resource_version} -> 403 (Akamai 拒绝冒号)"
+ ],
+ "next_action": "触发 データダウンロード 界面 -> /api/sniff/metadata 取 manifests/manifestdat 响应 -> 得到清单 32 字符名"
+}
