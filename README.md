@@ -2,7 +2,7 @@
 > 补入 `hlpatch@v3.28.2-recovery.3` 的 K 批次数据面（继承 / 因子 / 落盘 / 内省），
 > 编译验证通过后转私有。AI 侧由 omakase + `matsuri_bridge` 接管，不移植旧 AI 端点。
 >
-> **当前版本：3.31.0**。版本号只在 `hachimi_ura_plugin/Cargo.toml` 写一次，
+> **当前版本：3.32.0**。版本号只在 `hachimi_ura_plugin/Cargo.toml` 写一次，
 > 升版跑 `python3 tools/version.py bump minor`；CI 校验清单 / README / tag 三处一致。
 >
 > 新增内容：`hachimi_ura_plugin/src/k_batch.rs`（+5 个支撑模块）、`ci_patch41.py`（单点注入）。

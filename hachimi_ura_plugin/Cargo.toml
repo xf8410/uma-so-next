@@ -5,7 +5,7 @@ name = "hachimi_ura"
 # /health 的 "version"、产物名 libhachimi_ura-<版本>-<sha>.so 都跟着它走。
 # 升版用 `python3 tools/version.py bump minor`（同步 README，并跑一致性校验）。
 # 3.31.0 = uma-so v3.30.8 全量（184 条路由）+ K 批次数据面（71 条路由）。
-version = "3.31.0"
+version = "3.32.0"
 edition = "2021"
 authors = ["URA Plugin Developer"]
 description = "Umamusume Response Analyzer - URA Blackboard Plugin for Hachimi (unified line: chain 1->40 + unified_log)"
