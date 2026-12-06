@@ -14,6 +14,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # 上游 AI 引擎版本，全流程唯一来源：vendor 拉取 + gamedata 校验都用这两个值。
+      # 升 AI = 只改这里，然后 dispatch 一次。
+      MATSURI_REV: 2ea4fecea772ca3f439fab07231ca7130baad5c3   # umaai-matsuri v0.3.0
+      UMAI_NEXT_REV: 2f34bbf46f89731404d7a78b5be5b154608b1ac3  # 对应 umaai_next 子模块
     steps:
       - uses: actions/checkout@v4
       - name: version gate
@@ -32,11 +37,6 @@ jobs:
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android24-clang"
           } >> "$GITHUB_ENV"
       - name: vendor matsuri + engine
-        env:
-          # 锁定上游版本：不锁就会"今天编的和明天编的不是同一个 AI"。
-          # 升 AI = 改这两行 + 重编，不需要改任何插件代码（接口面保持兼容）。
-          MATSURI_REV: 2ea4fecea772ca3f439fab07231ca7130baad5c3   # umaai-matsuri v0.3.0
-          UMAI_NEXT_REV: 2f34bbf46f89731404d7a78b5be5b154608b1ac3  # 对应 umaai_next 子模块
         run: |
           set -e
           fetch_pin() {
