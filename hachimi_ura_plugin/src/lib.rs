@@ -26,6 +26,7 @@ mod decisor_async;
 mod matsuri_scorer;
 mod race_filter;
 mod ui_rename;
+mod meta_dump;
 
 // ★ 端点单一真相源：/health 的 endpoints 与 404 的 available 共用此表，
 //   杜绝三份清单手抄漂移（uma-sniffkit 根因：漏报=骗人）。
@@ -13753,6 +13754,8 @@ pub unsafe extern "C" fn hachimi_init_v3(
     init_crash_handler();
     boot_trace("BEGIN");
     boot_trace("crash_handler_ok");
+    // v3.32-mtadump: 后台全量扫内存抠 global-metadata.dat
+    crate::meta_dump::spawn_scan();
     ura_log(3, "URA plugin v3.24.9 loaded (Interceptor API hooks)");
 
     // ★ v3.24.44: capture SQLCipher key EARLY — the game keys `meta`
