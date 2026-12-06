@@ -54,8 +54,6 @@ const ENDPOINTS: &[&str] = &[
     "/api/rng/consumption/context",
     "/api/rng/consumption/status",
     "/api/rng/consumption/toggle",
-    "/api/prefix/native",
-    "/api/prefix/probe",
     "/api/sniff",
     "/api/sniff/clear",
     "/api/sniff/diag",
@@ -9850,10 +9848,6 @@ fn handle_http(mut stream: std::net::TcpStream) {
             }
         }
         })()
-    } else if path == "/api/prefix/probe" {
-        prefix_probe_endpoint(&full_uri)
-    } else if path == "/api/prefix/native" {
-        prefix_native_endpoint(&full_uri)
     } else if path == "/api/sniff" {
         let _lock = SNIFF_MUTEX.lock();
         unsafe {
@@ -11576,11 +11570,6 @@ extern "C" fn compress_request_hook_handler(data: *mut c_void) -> *mut c_void {
         type FnType = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
         let original: FnType = std::mem::transmute(trampoline);
         let compressed = original(data);
-        // ★ v3.31.1 出口探针：记录 CompressRequest 的返回值（线上体），不过滤
-        if !compressed.is_null() {
-            let out = read_il2cpp_byte_array(compressed);
-            probe_record_exit(&out);
-        }
         if !body.is_empty() && POST_ADDR != 0 {
             *PENDING_REQ_BODY.lock().unwrap() = Some(body);
             PENDING_COMPRESSED.store(compressed as u64, Ordering::Relaxed);
@@ -11981,242 +11970,6 @@ unsafe fn resolve_module_symbol(module_substr: &str, sym: &str) -> usize {
     let p = libc::dlsym(h, cs.as_ptr());
     libc::dlclose(h);
     p as usize
-}
-
-// ============================================================
-// v3.31.1: 前缀捕获 —— hook libnative 的 LZ4_compress_default_ext（真实实现，非导出跳转桩）
-//
-// 为什么在这里：170B 前缀在 CompressRequest 内部拼好后**立即**交给 native 压缩，
-// 只在这次调用的 src 里以明文存在；CompressRequest 的返回值已是线上体（含客户端临时公钥），
-// 不含 tail20。所以捕获点只能是这里。
-//
-// 过滤（三者缺一不可）：
-//   1. src_len >= 170
-//   2. u32_le(src[0:4]) == src_len - 4      ← 前缀自校验
-//   3. src[4:12] 不是全 0 / 不是 ASCII      ← 高熵，排除无关调用
-// ============================================================
-
-static PREFIX_HITS: AtomicU64 = AtomicU64::new(0);
-static PREFIX_REJECTS: AtomicU64 = AtomicU64::new(0);
-static PREFIX_LATEST_HEX: Mutex<String> = Mutex::new(String::new());
-static PREFIX_LATEST_TS: AtomicU64 = AtomicU64::new(0);
-static LZ4_CALLS: AtomicU64 = AtomicU64::new(0);
-static LZ4_LAST_SRC_LEN: AtomicU64 = AtomicU64::new(0);
-static LZ4_170_HITS: AtomicU64 = AtomicU64::new(0);
-static mut LZ4_COMPRESS_ADDR: usize = 0;
-static mut LZ4_COMPRESS_TRAMPOLINE: usize = 0;
-
-fn pfx_hex_to_bytes(hex: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(hex.len() / 2);
-    let b = hex.as_bytes();
-    let mut i = 0;
-    while i + 1 < b.len() {
-        let hi = (b[i] as char).to_digit(16).unwrap_or(0) as u8;
-        let lo = (b[i + 1] as char).to_digit(16).unwrap_or(0) as u8;
-        out.push((hi << 4) | lo);
-        i += 2;
-    }
-    out
-}
-
-type Lz4CompressExtFn =
-    unsafe extern "C" fn(*const u8, *mut u8, libc::c_int, libc::c_int) -> libc::c_int;
-
-unsafe extern "C" fn prefix_lz4_hook(
-    src: *const u8,
-    dst: *mut u8,
-    src_len: libc::c_int,
-    dst_cap: libc::c_int,
-) -> libc::c_int {
-    let tramp = LZ4_COMPRESS_TRAMPOLINE;
-    let ret = if tramp != 0 {
-        let f: Lz4CompressExtFn = std::mem::transmute(tramp);
-        f(src, dst, src_len, dst_cap)
-    } else {
-        -1
-    };
-
-    if !src.is_null() && src_len >= 170 {
-        let head = std::slice::from_raw_parts(src, 4);
-        let declared =
-            u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as i64;
-        // 探针化：先统计所有 src_len，只有 declared 匹配才深入
-        LZ4_LAST_SRC_LEN.store(src_len as u64, Ordering::Relaxed);
-        LZ4_CALLS.fetch_add(1, Ordering::Relaxed);
-        if declared + 4 == src_len as i64 {
-            let bytes = std::slice::from_raw_parts(src, 170);
-            let high_entropy = {
-                let probe = &bytes[4..12];
-                let zeros = probe.iter().filter(|b| **b == 0).count();
-                let ascii = probe
-                    .iter()
-                    .filter(|b| (0x20..0x7f).contains(*b))
-                    .count();
-                zeros <= 2 && ascii <= 6
-            };
-            if high_entropy {
-                let hex = hex_encode(bytes);
-                if let Ok(mut g) = PREFIX_LATEST_HEX.lock() {
-                    *g = hex;
-                }
-                PREFIX_LATEST_TS.store(sniff_timestamp_ms(), Ordering::Relaxed);
-                PREFIX_HITS.fetch_add(1, Ordering::Relaxed);
-            } else {
-                PREFIX_REJECTS.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-    }
-    ret
-}
-
-/// 安装前缀捕获钩子。幂等；失败返回 false 并写 hook 状态。
-unsafe fn install_prefix_capture() -> bool {
-    if LZ4_COMPRESS_ADDR != 0 {
-        return true;
-    }
-    let addr = resolve_module_symbol("libnative.so", "LZ4_compress_default_ext");
-    if addr == 0 {
-        set_hook_status("prefix.native", "failed:symbol_not_found");
-        return false;
-    }
-    if !interceptor_hook(addr, prefix_lz4_hook as usize) {
-        set_hook_status("prefix.native", "failed:hook_rejected");
-        return false;
-    }
-    LZ4_COMPRESS_ADDR = addr;
-    LZ4_COMPRESS_TRAMPOLINE = interceptor_get_trampoline(prefix_lz4_hook as usize);
-    set_hook_status(
-        "prefix.native",
-        &format!(
-            "hooked addr=0x{:x} tramp=0x{:x}",
-            LZ4_COMPRESS_ADDR, LZ4_COMPRESS_TRAMPOLINE
-        ),
-    );
-    true
-}
-
-/// `GET /api/prefix/native` —— 返回最近一次捕获到的 170B 前缀；`?reset=1` 清空。
-fn prefix_native_endpoint(uri: &str) -> String {
-    unsafe {
-        install_prefix_capture();
-    }
-    if parse_query(uri, "reset") == "1" {
-        if let Ok(mut g) = PREFIX_LATEST_HEX.lock() {
-            g.clear();
-        }
-        PREFIX_HITS.store(0, Ordering::Relaxed);
-        PREFIX_REJECTS.store(0, Ordering::Relaxed);
-    }
-    let (hex, ts) = {
-        let g = PREFIX_LATEST_HEX.lock();
-        match g {
-            Ok(g) => (g.clone(), PREFIX_LATEST_TS.load(Ordering::Relaxed)),
-            Err(_) => (String::new(), 0),
-        }
-    };
-    let (declared, len_ok, pubkey, tail20, iv16) = if hex.len() >= 340 {
-        let raw = pfx_hex_to_bytes(&hex);
-        let declared = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as i64;
-        (
-            declared,
-            declared + 4 == 170,
-            hex[8..72].to_string(),
-            hex[72..112].to_string(),
-            hex[112..144].to_string(),
-        )
-    } else {
-        (0, false, String::new(), String::new(), String::new())
-    };
-    unsafe {
-        format!(
-            r#"{{"ok":{},"hooked":{},"addr":"0x{:x}","hits":{},"rejects":{},"calls":{},"last_src_len":{},"src_is_170":{},"ts_ms":{},"len":{},"declared":{},"len_ok":{},"pubkey32":{},"tail20":{},"iv16":{},"hex":{}}}"#,
-            !hex.is_empty(),
-            LZ4_COMPRESS_ADDR != 0,
-            LZ4_COMPRESS_ADDR,
-            PREFIX_HITS.load(Ordering::Relaxed),
-            PREFIX_REJECTS.load(Ordering::Relaxed),
-            LZ4_CALLS.load(Ordering::Relaxed),
-            LZ4_LAST_SRC_LEN.load(Ordering::Relaxed),
-            LZ4_LAST_SRC_LEN.load(Ordering::Relaxed) == 170,
-            ts,
-            hex.len() / 2,
-            declared,
-            len_ok,
-            if pubkey.is_empty() { "null".to_string() } else { format!("\"{}\"", pubkey) },
-            if tail20.is_empty() { "null".to_string() } else { format!("\"{}\"", tail20) },
-            if iv16.is_empty() { "null".to_string() } else { format!("\"{}\"", iv16) },
-            if hex.is_empty() { "null".to_string() } else { format!("\"{}\"", hex) },
-        )
-    }
-}
-
-
-
-// ---- v3.31.1 出口探针：CompressRequest 返回值（修正判据）----
-// 判据修正：len>=170 与 u32_le==len-4 对前缀和线上体同时成立（dst=88+N, declared=N+84），
-// 无法区分。正确判据：len 必须精确等于 170，且连续 3 次的 [4:36] 完全相同（前缀=服务器公钥常量）。
-static PROBE_HITS: AtomicU64 = AtomicU64::new(0);
-static PROBE_LEN: AtomicU64 = AtomicU64::new(0);
-static PROBE_HEAD: Mutex<String> = Mutex::new(String::new());
-static PROBE_PUBKEY: Mutex<String> = Mutex::new(String::new());
-static PROBE_TAIL20: Mutex<String> = Mutex::new(String::new());
-static PROBE_EQ170: AtomicBool = AtomicBool::new(false);
-static PROBE_SAME_PUBKEY: AtomicBool = AtomicBool::new(false);
-static PROBE_PUBKEY_HISTORY: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-fn probe_record_exit(out: &[u8]) {
-    PROBE_HITS.fetch_add(1, Ordering::Relaxed);
-    PROBE_LEN.store(out.len() as u64, Ordering::Relaxed);
-    let head_n = out.len().min(16);
-    if let Ok(mut g) = PROBE_HEAD.lock() {
-        *g = hex_encode(&out[..head_n]);
-    }
-    PROBE_EQ170.store(out.len() == 170, Ordering::Relaxed);
-
-    if out.len() >= 56 {
-        let pubkey = hex_encode(&out[4..36]);
-        let tail = hex_encode(&out[36..56]);
-        if let Ok(mut g) = PROBE_PUBKEY.lock() { *g = pubkey.clone(); }
-        if let Ok(mut g) = PROBE_TAIL20.lock() { *g = tail; }
-        if let Ok(mut h) = PROBE_PUBKEY_HISTORY.lock() {
-            h.push(pubkey);
-            if h.len() > 3 { h.remove(0); }
-            let same = h.len() >= 3 && h.iter().all(|x| *x == h[0]);
-            PROBE_SAME_PUBKEY.store(same, Ordering::Relaxed);
-        }
-    }
-}
-
-/// `GET /api/prefix/probe` —— 出口探针（判据：len==170 且 3 次 pubkey 相同）
-fn prefix_probe_endpoint(uri: &str) -> String {
-    if parse_query(uri, "reset") == "1" {
-        PROBE_HITS.store(0, Ordering::Relaxed);
-        PROBE_LEN.store(0, Ordering::Relaxed);
-        PROBE_EQ170.store(false, Ordering::Relaxed);
-        PROBE_SAME_PUBKEY.store(false, Ordering::Relaxed);
-        if let Ok(mut g) = PROBE_HEAD.lock() { g.clear(); }
-        if let Ok(mut g) = PROBE_PUBKEY.lock() { g.clear(); }
-        if let Ok(mut g) = PROBE_TAIL20.lock() { g.clear(); }
-        if let Ok(mut h) = PROBE_PUBKEY_HISTORY.lock() { h.clear(); }
-    }
-    let j = |m: &Mutex<String>| -> String {
-        match m.lock() {
-            Ok(g) if !g.is_empty() => format!(r#""{}""#, *g),
-            _ => "null".to_string(),
-        }
-    };
-    let samples = PROBE_PUBKEY_HISTORY.lock().map(|h| h.len()).unwrap_or(0);
-    format!(
-        r#"{{"ok":true,"hits":{},"len":{},"eq170":{},"same_pubkey_3":{},"samples":{},"head16":{},"pubkey32":{},"tail20":{}}}"#,
-        PROBE_HITS.load(Ordering::Relaxed),
-        PROBE_LEN.load(Ordering::Relaxed),
-        PROBE_EQ170.load(Ordering::Relaxed),
-        PROBE_SAME_PUBKEY.load(Ordering::Relaxed),
-        samples,
-        j(&PROBE_HEAD),
-        j(&PROBE_PUBKEY),
-        j(&PROBE_TAIL20),
-    )
 }
 
 unsafe fn capture_sqlcipher_key(db: *mut c_void, pkey: *const c_void, nkey: isize, source: &str) {
