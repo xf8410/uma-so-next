@@ -28,6 +28,7 @@ static PREFIX_LATEST_HEX: Mutex<String> = Mutex::new(String::new());
 static mut LZ4_COMPRESS_ADDR: usize = 0;
 static mut LZ4_COMPRESS_TRAMPOLINE: usize = 0;
 
+static PROBE_ENABLED: AtomicBool = AtomicBool::new(false);
 static PROBE_HITS: AtomicU64 = AtomicU64::new(0);
 static PROBE_LEN: AtomicU64 = AtomicU64::new(0);
 static PROBE_HEAD: Mutex<String> = Mutex::new(String::new());
@@ -143,6 +144,13 @@ fn prefix_native_endpoint(uri: &str) -> String {
 }
 
 fn probe_record_exit(out: &[u8]) {
+    if !PROBE_ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    // 合理性检查：长度异常一律跳过，避免读到非预期对象
+    if out.len() < 88 || out.len() > 1_048_576 {
+        return;
+    }
     PROBE_HITS.fetch_add(1, Ordering::Relaxed);
     PROBE_LEN.store(out.len() as u64, Ordering::Relaxed);
     let head_n = out.len().min(16);
@@ -171,6 +179,12 @@ fn probe_record_exit(out: &[u8]) {
 }
 
 fn prefix_probe_endpoint(uri: &str) -> String {
+    let on = parse_query(uri, "on");
+    if on == "1" {
+        PROBE_ENABLED.store(true, Ordering::Relaxed);
+    } else if on == "0" {
+        PROBE_ENABLED.store(false, Ordering::Relaxed);
+    }
     if parse_query(uri, "reset") == "1" {
         PROBE_HITS.store(0, Ordering::Relaxed);
         PROBE_LEN.store(0, Ordering::Relaxed);
@@ -189,7 +203,8 @@ fn prefix_probe_endpoint(uri: &str) -> String {
     };
     let samples = PROBE_PUBKEY_HISTORY.lock().map(|h| h.len()).unwrap_or(0);
     format!(
-        r#"{{"ok":true,"hits":{},"len":{},"eq170":{},"same_pubkey_3":{},"samples":{},"head16":{},"pubkey32":{},"tail20":{}}}"#,
+        r#"{{"ok":true,"enabled":{},"hits":{},"len":{},"eq170":{},"same_pubkey_3":{},"samples":{},"head16":{},"pubkey32":{},"tail20":{}}}"#,
+        PROBE_ENABLED.load(Ordering::Relaxed),
         PROBE_HITS.load(Ordering::Relaxed),
         PROBE_LEN.load(Ordering::Relaxed),
         PROBE_EQ170.load(Ordering::Relaxed),
@@ -240,8 +255,10 @@ if "probe_record_exit(&out)" not in text:
         sys.exit("anchor not found: compress handler")
     repl = (anchor + "\n"
             "        if !compressed.is_null() {\n"
-            "            let out = read_il2cpp_byte_array(compressed);\n"
-            "            probe_record_exit(&out);\n"
+            "            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n"
+            "                let out = read_il2cpp_byte_array(compressed);\n"
+            "                probe_record_exit(&out);\n"
+            "            }));\n"
             "        }")
     text = text.replace(anchor, repl, 1)
     changed.append("exit probe")
