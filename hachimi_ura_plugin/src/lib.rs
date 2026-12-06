@@ -55,6 +55,7 @@ const ENDPOINTS: &[&str] = &[
     "/api/rng/consumption/status",
     "/api/rng/consumption/toggle",
     "/api/prefix/native",
+    "/api/prefix/probe",
     "/api/sniff",
     "/api/sniff/clear",
     "/api/sniff/diag",
@@ -9849,6 +9850,8 @@ fn handle_http(mut stream: std::net::TcpStream) {
             }
         }
         })()
+    } else if path == "/api/prefix/probe" {
+        prefix_probe_endpoint(&full_uri)
     } else if path == "/api/prefix/native" {
         prefix_native_endpoint(&full_uri)
     } else if path == "/api/sniff" {
@@ -11573,6 +11576,11 @@ extern "C" fn compress_request_hook_handler(data: *mut c_void) -> *mut c_void {
         type FnType = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
         let original: FnType = std::mem::transmute(trampoline);
         let compressed = original(data);
+        // ★ v3.31.1 出口探针：记录 CompressRequest 的返回值（线上体），不过滤
+        if !compressed.is_null() {
+            let out = read_il2cpp_byte_array(compressed);
+            probe_record_exit(&out);
+        }
         if !body.is_empty() && POST_ADDR != 0 {
             *PENDING_REQ_BODY.lock().unwrap() = Some(body);
             PENDING_COMPRESSED.store(compressed as u64, Ordering::Relaxed);
@@ -12133,6 +12141,58 @@ fn prefix_native_endpoint(uri: &str) -> String {
     }
 }
 
+
+
+// ---- v3.31.1 出口探针：CompressRequest 返回值 ----
+static PROBE_EXIT_LEN: AtomicU64 = AtomicU64::new(0);
+static PROBE_EXIT_HITS: AtomicU64 = AtomicU64::new(0);
+static PROBE_EXIT_HEAD: Mutex<String> = Mutex::new(String::new());
+static PROBE_EXIT_DECLARED: AtomicU64 = AtomicU64::new(0);
+static PROBE_EXIT_LEN_OK: AtomicBool = AtomicBool::new(false);
+static PROBE_EXIT_TAIL20: Mutex<String> = Mutex::new(String::new());
+
+fn probe_record_exit(out: &[u8]) {
+    PROBE_EXIT_HITS.fetch_add(1, Ordering::Relaxed);
+    PROBE_EXIT_LEN.store(out.len() as u64, Ordering::Relaxed);
+    let head_n = out.len().min(16);
+    if let Ok(mut g) = PROBE_EXIT_HEAD.lock() {
+        *g = hex_encode(&out[..head_n]);
+    }
+    let declared = if out.len() >= 4 {
+        u32::from_le_bytes([out[0], out[1], out[2], out[3]]) as u64
+    } else {
+        0
+    };
+    PROBE_EXIT_DECLARED.store(declared, Ordering::Relaxed);
+    let len_ok = out.len() >= 88 && declared + 4 == out.len() as u64;
+    PROBE_EXIT_LEN_OK.store(len_ok, Ordering::Relaxed);
+    if len_ok && out.len() >= 56 {
+        if let Ok(mut g) = PROBE_EXIT_TAIL20.lock() {
+            *g = hex_encode(&out[36..56]);
+        }
+    }
+}
+
+/// `GET /api/prefix/probe` —— CompressRequest 返回值的探针结果
+fn prefix_probe_endpoint(uri: &str) -> String {
+    if parse_query(uri, "reset") == "1" {
+        PROBE_EXIT_HITS.store(0, Ordering::Relaxed);
+        PROBE_EXIT_LEN.store(0, Ordering::Relaxed);
+        if let Ok(mut g) = PROBE_EXIT_HEAD.lock() { g.clear(); }
+        if let Ok(mut g) = PROBE_EXIT_TAIL20.lock() { g.clear(); }
+    }
+    let head = PROBE_EXIT_HEAD.lock().map(|g| g.clone()).unwrap_or_default();
+    let tail = PROBE_EXIT_TAIL20.lock().map(|g| g.clone()).unwrap_or_default();
+    format!(
+        r#"{{"ok":true,"hits":{},"len":{},"head16":{},"declared":{},"len_ok":{},"tail20":{}}}#,
+        PROBE_EXIT_HITS.load(Ordering::Relaxed),
+        PROBE_EXIT_LEN.load(Ordering::Relaxed),
+        if head.is_empty() { "null".to_string() } else { format!(r#""{}""#, head) },
+        PROBE_EXIT_DECLARED.load(Ordering::Relaxed),
+        PROBE_EXIT_LEN_OK.load(Ordering::Relaxed),
+        if tail.is_empty() { "null".to_string() } else { format!(r#""{}""#, tail) },
+    )
+}
 
 unsafe fn capture_sqlcipher_key(db: *mut c_void, pkey: *const c_void, nkey: isize, source: &str) {
     if pkey.is_null() || nkey <= 0 || nkey > 8192 {
