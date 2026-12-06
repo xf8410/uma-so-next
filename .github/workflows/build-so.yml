@@ -32,15 +32,25 @@ jobs:
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android24-clang"
           } >> "$GITHUB_ENV"
       - name: vendor matsuri + engine
+        env:
+          # 锁定上游版本：不锁就会"今天编的和明天编的不是同一个 AI"。
+          # 升 AI = 改这两行 + 重编，不需要改任何插件代码（接口面保持兼容）。
+          MATSURI_REV: 2ea4fecea772ca3f439fab07231ca7130baad5c3   # umaai-matsuri v0.3.0
+          UMAI_NEXT_REV: 2f34bbf46f89731404d7a78b5be5b154608b1ac3  # 对应 umaai_next 子模块
         run: |
           set -e
-          git clone --depth 1 https://github.com/umaai-project/umaai-matsuri.git vendor/matsuri
-          cd vendor/matsuri
-          git submodule update --init --depth 1 umaai_next || {
-            rm -rf umaai_next
-            git clone --depth 1 https://github.com/umaai-project/umaai-next.git umaai_next
+          fetch_pin() {
+            url="$1"; dst="$2"; rev="$3"
+            rm -rf "$dst"
+            git init -q "$dst"
+            git -C "$dst" remote add origin "$url"
+            git -C "$dst" fetch -q --depth 1 origin "$rev"
+            git -C "$dst" checkout -q FETCH_HEAD
+            git -C "$dst" log -1 --format="pinned %h %s"
           }
-          ls umaai_next/crates; echo "---"; ls crates; echo "---"; ls -la data
+          fetch_pin https://github.com/umaai-project/umaai-matsuri.git vendor/matsuri "$MATSURI_REV"
+          fetch_pin https://github.com/umaai-project/umaai-next.git vendor/matsuri/umaai_next "$UMAI_NEXT_REV"
+          ls vendor/matsuri/umaai_next/crates; echo "---"; ls vendor/matsuri/crates; echo "---"; ls -la vendor/matsuri/data
       - name: vendor gamedata
         run: |
           set -e
