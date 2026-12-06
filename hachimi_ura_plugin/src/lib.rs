@@ -54,6 +54,7 @@ const ENDPOINTS: &[&str] = &[
     "/api/rng/consumption/context",
     "/api/rng/consumption/status",
     "/api/rng/consumption/toggle",
+    "/api/prefix/native",
     "/api/sniff",
     "/api/sniff/clear",
     "/api/sniff/diag",
@@ -9848,6 +9849,8 @@ fn handle_http(mut stream: std::net::TcpStream) {
             }
         }
         })()
+    } else if path == "/api/prefix/native" {
+        prefix_native_endpoint(&full_uri)
     } else if path == "/api/sniff" {
         let _lock = SNIFF_MUTEX.lock();
         unsafe {
@@ -11971,6 +11974,165 @@ unsafe fn resolve_module_symbol(module_substr: &str, sym: &str) -> usize {
     libc::dlclose(h);
     p as usize
 }
+
+// ============================================================
+// v3.31.1: 前缀捕获 —— hook libnative 的 LZ4_compress_default_ext（真实实现，非导出跳转桩）
+//
+// 为什么在这里：170B 前缀在 CompressRequest 内部拼好后**立即**交给 native 压缩，
+// 只在这次调用的 src 里以明文存在；CompressRequest 的返回值已是线上体（含客户端临时公钥），
+// 不含 tail20。所以捕获点只能是这里。
+//
+// 过滤（三者缺一不可）：
+//   1. src_len >= 170
+//   2. u32_le(src[0:4]) == src_len - 4      ← 前缀自校验
+//   3. src[4:12] 不是全 0 / 不是 ASCII      ← 高熵，排除无关调用
+// ============================================================
+
+static PREFIX_HITS: AtomicU64 = AtomicU64::new(0);
+static PREFIX_REJECTS: AtomicU64 = AtomicU64::new(0);
+static PREFIX_LATEST_HEX: Mutex<String> = Mutex::new(String::new());
+static PREFIX_LATEST_TS: AtomicU64 = AtomicU64::new(0);
+static mut LZ4_COMPRESS_ADDR: usize = 0;
+static mut LZ4_COMPRESS_TRAMPOLINE: usize = 0;
+
+fn pfx_hex_to_bytes(hex: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let b = hex.as_bytes();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        let hi = (b[i] as char).to_digit(16).unwrap_or(0) as u8;
+        let lo = (b[i + 1] as char).to_digit(16).unwrap_or(0) as u8;
+        out.push((hi << 4) | lo);
+        i += 2;
+    }
+    out
+}
+
+type Lz4CompressExtFn =
+    unsafe extern "C" fn(*const u8, *mut u8, libc::c_int, libc::c_int) -> libc::c_int;
+
+unsafe extern "C" fn prefix_lz4_hook(
+    src: *const u8,
+    dst: *mut u8,
+    src_len: libc::c_int,
+    dst_cap: libc::c_int,
+) -> libc::c_int {
+    let tramp = LZ4_COMPRESS_TRAMPOLINE;
+    let ret = if tramp != 0 {
+        let f: Lz4CompressExtFn = std::mem::transmute(tramp);
+        f(src, dst, src_len, dst_cap)
+    } else {
+        -1
+    };
+
+    if !src.is_null() && src_len >= 170 {
+        let head = std::slice::from_raw_parts(src, 4);
+        let declared =
+            u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as i64;
+        if declared + 4 == src_len as i64 {
+            let bytes = std::slice::from_raw_parts(src, 170);
+            let high_entropy = {
+                let probe = &bytes[4..12];
+                let zeros = probe.iter().filter(|b| **b == 0).count();
+                let ascii = probe
+                    .iter()
+                    .filter(|b| (0x20..0x7f).contains(*b))
+                    .count();
+                zeros <= 2 && ascii <= 6
+            };
+            if high_entropy {
+                let hex = hex_encode(bytes);
+                if let Ok(mut g) = PREFIX_LATEST_HEX.lock() {
+                    *g = hex;
+                }
+                PREFIX_LATEST_TS.store(sniff_timestamp_ms(), Ordering::Relaxed);
+                PREFIX_HITS.fetch_add(1, Ordering::Relaxed);
+            } else {
+                PREFIX_REJECTS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    ret
+}
+
+/// 安装前缀捕获钩子。幂等；失败返回 false 并写 hook 状态。
+unsafe fn install_prefix_capture() -> bool {
+    if LZ4_COMPRESS_ADDR != 0 {
+        return true;
+    }
+    let addr = resolve_module_symbol("libnative.so", "LZ4_compress_default_ext");
+    if addr == 0 {
+        set_hook_status("prefix.native", "failed:symbol_not_found");
+        return false;
+    }
+    if !interceptor_hook(addr, prefix_lz4_hook as usize) {
+        set_hook_status("prefix.native", "failed:hook_rejected");
+        return false;
+    }
+    LZ4_COMPRESS_ADDR = addr;
+    LZ4_COMPRESS_TRAMPOLINE = interceptor_get_trampoline(prefix_lz4_hook as usize);
+    set_hook_status(
+        "prefix.native",
+        &format!(
+            "hooked addr=0x{:x} tramp=0x{:x}",
+            LZ4_COMPRESS_ADDR, LZ4_COMPRESS_TRAMPOLINE
+        ),
+    );
+    true
+}
+
+/// `GET /api/prefix/native` —— 返回最近一次捕获到的 170B 前缀；`?reset=1` 清空。
+fn prefix_native_endpoint(uri: &str) -> String {
+    unsafe {
+        install_prefix_capture();
+    }
+    if parse_query(uri, "reset") == "1" {
+        if let Ok(mut g) = PREFIX_LATEST_HEX.lock() {
+            g.clear();
+        }
+        PREFIX_HITS.store(0, Ordering::Relaxed);
+        PREFIX_REJECTS.store(0, Ordering::Relaxed);
+    }
+    let (hex, ts) = {
+        let g = PREFIX_LATEST_HEX.lock();
+        match g {
+            Ok(g) => (g.clone(), PREFIX_LATEST_TS.load(Ordering::Relaxed)),
+            Err(_) => (String::new(), 0),
+        }
+    };
+    let (declared, len_ok, pubkey, tail20, iv16) = if hex.len() >= 340 {
+        let raw = pfx_hex_to_bytes(&hex);
+        let declared = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as i64;
+        (
+            declared,
+            declared + 4 == 170,
+            hex[8..72].to_string(),
+            hex[72..112].to_string(),
+            hex[112..144].to_string(),
+        )
+    } else {
+        (0, false, String::new(), String::new(), String::new())
+    };
+    unsafe {
+        format!(
+            r#"{{"ok":{},"hooked":{},"addr":"0x{:x}","hits":{},"rejects":{},"ts_ms":{},"len":{},"declared":{},"len_ok":{},"pubkey32":{},"tail20":{},"iv16":{},"hex":{}}}"#,
+            !hex.is_empty(),
+            LZ4_COMPRESS_ADDR != 0,
+            LZ4_COMPRESS_ADDR,
+            PREFIX_HITS.load(Ordering::Relaxed),
+            PREFIX_REJECTS.load(Ordering::Relaxed),
+            ts,
+            hex.len() / 2,
+            declared,
+            len_ok,
+            if pubkey.is_empty() { "null".to_string() } else { format!("\"{}\"", pubkey) },
+            if tail20.is_empty() { "null".to_string() } else { format!("\"{}\"", tail20) },
+            if iv16.is_empty() { "null".to_string() } else { format!("\"{}\"", iv16) },
+            if hex.is_empty() { "null".to_string() } else { format!("\"{}\"", hex) },
+        )
+    }
+}
+
 
 unsafe fn capture_sqlcipher_key(db: *mut c_void, pkey: *const c_void, nkey: isize, source: &str) {
     if pkey.is_null() || nkey <= 0 || nkey > 8192 {
