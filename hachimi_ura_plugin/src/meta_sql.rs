@@ -15,6 +15,7 @@
 //!   header=1       第一行输出列名
 //!
 //! 返回：TSV 文本；出错时返回 {"ok":false,...}
+//! boot-safe alias: /debug/resource_meta_sql（BOOT_SAFE_PREFIX 覆盖，维护期也可用）
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
