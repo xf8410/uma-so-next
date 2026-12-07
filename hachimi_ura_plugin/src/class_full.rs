@@ -112,22 +112,22 @@ pub fn run(class_name: &str) -> String {
             None => return r#"{"ok":false,"error":"il2cpp_symbol_missing"}"#.to_string(),
         };
 
-        let name = cstr(a.get_name(cls));
-        let ns = cstr(a.get_ns(cls));
-        let token = a.get_token(cls);
-        let flags = a.get_flags(cls);
-        let is_generic = a.is_generic(cls);
+        let name = cstr((a.get_name)(cls));
+        let ns = cstr((a.get_ns)(cls));
+        let token = (a.get_token)(cls);
+        let flags = (a.get_flags)(cls);
+        let is_generic = (a.is_generic)(cls);
         let parent = {
-            let p = a.get_parent(cls);
-            if p.is_null() { String::new() } else { cstr(a.get_name(p)) }
+            let p = (a.get_parent)(cls);
+            if p.is_null() { String::new() } else { cstr((a.get_name)(p)) }
         };
         let mut ifaces = Vec::new();
         {
             let mut it: *mut c_void = std::ptr::null_mut();
             loop {
-                let k = a.get_ifaces(cls, &mut it);
+                let k = (a.get_ifaces)(cls, &mut it);
                 if k.is_null() { break; }
-                ifaces.push(format!("\"{}\"", crate::json_escape(&cstr(a.get_name(k)))));
+                ifaces.push(format!("\"{}\"", crate::json_escape(&cstr((a.get_name)(k)))));
                 if ifaces.len() >= 64 { break; }
             }
         }
@@ -135,9 +135,9 @@ pub fn run(class_name: &str) -> String {
         {
             let mut it: *mut c_void = std::ptr::null_mut();
             loop {
-                let k = a.get_nested(cls, &mut it);
+                let k = (a.get_nested)(cls, &mut it);
                 if k.is_null() { break; }
-                nested.push(format!("\"{}\"", crate::json_escape(&cstr(a.get_name(k)))));
+                nested.push(format!("\"{}\"", crate::json_escape(&cstr((a.get_name)(k)))));
                 if nested.len() >= 128 { break; }
             }
         }
@@ -146,20 +146,20 @@ pub fn run(class_name: &str) -> String {
         {
             let mut it: *mut c_void = std::ptr::null_mut();
             loop {
-                let m = a.get_methods(cls, &mut it);
+                let m = (a.get_methods)(cls, &mut it);
                 if m.is_null() { break; }
-                let mname = cstr(a.m_name(m));
+                let mname = cstr((a.m_name)(m));
                 if mname.starts_with('.') { continue; }
                 let mut iflags: u32 = 0;
-                let mf = a.m_flags(m, &mut iflags);
-                let rt = a.m_ret(m);
-                let rt_name = if rt.is_null() { String::new() } else { cstr(a.type_name(rt)) };
-                let pc = a.m_param_count(m);
+                let mf = (a.m_flags)(m, &mut iflags);
+                let rt = (a.m_ret)(m);
+                let rt_name = if rt.is_null() { String::new() } else { cstr((a.type_name)(rt)) };
+                let pc = (a.m_param_count)(m);
                 let mut params = Vec::new();
                 for i in 0..pc.min(16) {
-                    let pt = a.m_param(m, i);
-                    let ptn = if pt.is_null() { String::new() } else { cstr(a.type_name(pt)) };
-                    let pn = cstr(a.m_param_name(m, i));
+                    let pt = (a.m_param)(m, i);
+                    let ptn = if pt.is_null() { String::new() } else { cstr((a.type_name)(pt)) };
+                    let pn = cstr((a.m_param_name)(m, i));
                     params.push(format!(
                         r#"{{"name":"{}","type":"{}"}}"#,
                         crate::json_escape(&pn),
@@ -170,7 +170,7 @@ pub fn run(class_name: &str) -> String {
                 methods.push(format!(
                     r#"{{"name":"{}","token":{},"flags":{},"iflags":{},"static":{},"rva":"0x{:x}","ret":"{}","params":[{}]}}"#,
                     crate::json_escape(&mname),
-                    a.m_token(m),
+                    (a.m_token)(m),
                     mf,
                     iflags,
                     (mf & 0x0010) != 0,
@@ -186,15 +186,15 @@ pub fn run(class_name: &str) -> String {
         {
             let mut it: *mut c_void = std::ptr::null_mut();
             loop {
-                let f = a.get_fields(cls, &mut it);
+                let f = (a.get_fields)(cls, &mut it);
                 if f.is_null() { break; }
-                let ft = a.f_type(f);
-                let ftn = if ft.is_null() { String::new() } else { cstr(a.type_name(ft)) };
+                let ft = (a.f_type)(f);
+                let ftn = if ft.is_null() { String::new() } else { cstr((a.type_name)(ft)) };
                 fields.push(format!(
                     r#"{{"name":"{}","offset":{},"flags":{},"type":"{}"}}"#,
-                    crate::json_escape(&cstr(a.f_name(f))),
-                    a.f_offset(f),
-                    a.f_flags(f),
+                    crate::json_escape(&cstr((a.f_name)(f))),
+                    (a.f_offset)(f),
+                    (a.f_flags)(f),
                     crate::json_escape(&ftn)
                 ));
                 if fields.len() >= 4096 { break; }
