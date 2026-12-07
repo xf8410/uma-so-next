@@ -30,6 +30,7 @@ mod meta_dump;
 mod meta_sql;
 mod class_full;
 mod meta_grab;
+mod meta_hint;
 
 // ★ 端点单一真相源：/health 的 endpoints 与 404 的 available 共用此表，
 //   杜绝三份清单手抄漂移（uma-sniffkit 根因：漏报=骗人）。
@@ -129,6 +130,7 @@ const ENDPOINTS: &[&str] = &[
     "/debug/meta_sql",
     "/debug/class_full",
     "/debug/meta_grab",
+    "/debug/meta_hint",
     "/debug/resource_meta_sql",
     "/debug/resource_reads",
     "/debug/resource_storage",
@@ -10658,6 +10660,10 @@ fn handle_http(mut stream: std::net::TcpStream) {
         }
     } else if path == "/debug/resource_storage" {
         debug_resource_storage()
+    } else if path.starts_with("/debug/meta_hint") {
+        let cn = parse_query(&full_uri, "name");
+        crate::meta_hint::run(&cn)
+
     } else if path.starts_with("/debug/meta_grab") {
         crate::meta_grab::run(24)
 
