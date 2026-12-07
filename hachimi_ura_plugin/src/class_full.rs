@@ -148,18 +148,18 @@ pub fn run(class_name: &str) -> String {
             loop {
                 let m = (a.get_methods)(cls, &mut it);
                 if m.is_null() { break; }
-                let mname = cstr((a.m_name)(m));
+                let mname = cstr((a.m_name)(m as *mut c_void));
                 if mname.starts_with('.') { continue; }
                 let mut iflags: u32 = 0;
-                let mf = (a.m_flags)(m, &mut iflags);
-                let rt = (a.m_ret)(m);
+                let mf = (a.m_flags)(m as *mut c_void, &mut iflags);
+                let rt = (a.m_ret)(m as *mut c_void);
                 let rt_name = if rt.is_null() { String::new() } else { cstr((a.type_name)(rt)) };
-                let pc = (a.m_param_count)(m);
+                let pc = (a.m_param_count)(m as *mut c_void);
                 let mut params = Vec::new();
                 for i in 0..pc.min(16) {
-                    let pt = (a.m_param)(m, i);
+                    let pt = (a.m_param)(m as *mut c_void, i);
                     let ptn = if pt.is_null() { String::new() } else { cstr((a.type_name)(pt)) };
-                    let pn = cstr((a.m_param_name)(m, i));
+                    let pn = cstr((a.m_param_name)(m as *mut c_void, i));
                     params.push(format!(
                         r#"{{"name":"{}","type":"{}"}}"#,
                         crate::json_escape(&pn),
@@ -170,7 +170,7 @@ pub fn run(class_name: &str) -> String {
                 methods.push(format!(
                     r#"{{"name":"{}","token":{},"flags":{},"iflags":{},"static":{},"rva":"0x{:x}","ret":"{}","params":[{}]}}"#,
                     crate::json_escape(&mname),
-                    (a.m_token)(m),
+                    (a.m_token)(m as *mut c_void),
                     mf,
                     iflags,
                     (mf & 0x0010) != 0,
