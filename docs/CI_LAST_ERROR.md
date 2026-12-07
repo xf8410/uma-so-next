@@ -1,93 +1,37 @@
 # CI 最近一次失败日志
 
-- run: 47933883367
-- sha: 2d335c12f32ffbd53db0653f4d7bc12879265c45
+- run: 47934249353
+- sha: cc8fb4b3bbc58cae086044f015e16a4e75fed7ae
 
 ## 大小
 ```
 ```
 ## cargo error
 ```
-329:error[E0599]: no method named `get_name` found for struct `class_full::Api` in the current scope
-330-   --> src/class_full.rs:115:27
+329:error[E0308]: mismatched types
+330-   --> src/class_full.rs:151:45
 331-    |
-332- 25 | struct Api {
-333-    | ---------- method `get_name` not found for this struct
-334-...
-335-115 |         let name = cstr(a.get_name(cls));
-336-    |                           ^^^^^^^^ field, not a method
-337-    |
-338-help: to call the function pointer stored in `get_name`, surround the field access with parentheses
-339-    |
+332-151 |                 let mname = cstr((a.m_name)(m));
+333-    |                                  ---------- ^ types differ in mutability
+334-    |                                  |
+335-    |                                  arguments to this function are incorrect
+336-    |
+337-    = note: expected raw pointer `*mut c_void`
+338-               found raw pointer `*const c_void`
+339-
+340:error[E0308]: mismatched types
+341-   --> src/class_full.rs:173:33
+342-    |
+343-173 |                     (a.m_token)(m),
+344-    |                     ----------- ^ types differ in mutability
+345-    |                     |
+346-    |                     arguments to this function are incorrect
+347-    |
+348-    = note: expected raw pointer `*mut c_void`
+349-               found raw pointer `*const c_void`
+350-
 --
-343:error[E0599]: no method named `get_ns` found for struct `class_full::Api` in the current scope
-344-   --> src/class_full.rs:116:25
-345-    |
-346- 25 | struct Api {
-347-    | ---------- method `get_ns` not found for this struct
-348-...
-349-116 |         let ns = cstr(a.get_ns(cls));
-350-    |                         ^^^^^^ field, not a method
-351-    |
-352-help: to call the function pointer stored in `get_ns`, surround the field access with parentheses
-353-    |
---
-357:error[E0599]: no method named `get_token` found for struct `class_full::Api` in the current scope
-358-   --> src/class_full.rs:117:23
-359-    |
-360- 25 | struct Api {
-361-    | ---------- method `get_token` not found for this struct
-362-...
-363-117 |         let token = a.get_token(cls);
-364-    |                       ^^^^^^^^^ field, not a method
-365-    |
-366-help: to call the function pointer stored in `get_token`, surround the field access with parentheses
-367-    |
---
-371:error[E0599]: no method named `get_flags` found for struct `class_full::Api` in the current scope
-372-   --> src/class_full.rs:118:23
-373-    |
-374- 25 | struct Api {
-375-    | ---------- method `get_flags` not found for this struct
-376-...
-377-118 |         let flags = a.get_flags(cls);
-378-    |                       ^^^^^^^^^ field, not a method
-379-    |
-380-help: to call the function pointer stored in `get_flags`, surround the field access with parentheses
-381-    |
---
-385:error[E0599]: no method named `is_generic` found for struct `class_full::Api` in the current scope
-386-   --> src/class_full.rs:119:28
-387-    |
-388- 25 | struct Api {
-389-    | ---------- method `is_generic` not found for this struct
-390-...
-391-119 |         let is_generic = a.is_generic(cls);
-392-    |                            ^^^^^^^^^^ field, not a method
-393-    |
-394-help: to call the function pointer stored in `is_generic`, surround the field access with parentheses
-395-    |
---
-399:error[E0599]: no method named `get_parent` found for struct `class_full::Api` in the current scope
-400-   --> src/class_full.rs:121:23
-401-    |
-402- 25 | struct Api {
-403-    | ---------- method `get_parent` not found for this struct
-404-...
-405-121 |             let p = a.get_parent(cls);
-406-    |                       ^^^^^^^^^^ field, not a method
-407-    |
-408-help: to call the function pointer stored in `get_parent`, surround the field access with parentheses
-409-    |
---
-413:error[E0599]: no method named `get_name` found for struct `class_full::Api` in the current scope
-414-   --> src/class_full.rs:122:60
-415-    |
-416- 25 | struct Api {
-417-    | ---------- method `get_name` not found for this struct
-418-...
-419-122 |             if p.is_null() { String::new() } else { cstr(a.get_name(p)) }
-420-    |                                                            ^^^^^^^^ field, not a method
+579:error: could not compile `hachimi_ura` (lib) due to 2 previous errors; 31 warnings emitted
 ```
 ## cargo 尾部
 ```
@@ -117,10 +61,10 @@ warning: unused variable: `is_literal`
 29919 |         let is_literal = match field_get_flags {
       |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_is_literal`
 
-For more information about this error, try `rustc --explain E0599`.
+For more information about this error, try `rustc --explain E0308`.
 warning: `hachimi_ura` (lib) generated 31 warnings
 warning: hachimi_ura@3.32.0: SO embedded AI: umaai-matsuri=2ea4fecea772ca3f439fab07231ca7130baad5c3 umaai-next=2f34bbf46f89731404d7a78b5be5b154608b1ac3
-error: could not compile `hachimi_ura` (lib) due to 27 previous errors; 31 warnings emitted
+error: could not compile `hachimi_ura` (lib) due to 2 previous errors; 31 warnings emitted
 ```
 ## patch 尾部
 ```
