@@ -10659,8 +10659,7 @@ fn handle_http(mut stream: std::net::TcpStream) {
     } else if path == "/debug/resource_storage" {
         debug_resource_storage()
     } else if path.starts_with("/debug/meta_grab") {
-        // v3.32-mg: 扫 libil2cpp rw 段里的 metadata 基址候选（只读）
-        crate::meta_grab::run()
+        crate::meta_grab::run(24)
 
     } else if path.starts_with("/debug/class_full") {
         // v3.32-cf: 一次导出合成 metadata 所需的全量类信息（token/flags/parent/interfaces/generic/nested）
