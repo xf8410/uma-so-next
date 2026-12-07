@@ -28,6 +28,7 @@ mod race_filter;
 mod ui_rename;
 mod meta_dump;
 mod meta_sql;
+mod class_full;
 
 // ★ 端点单一真相源：/health 的 endpoints 与 404 的 available 共用此表，
 //   杜绝三份清单手抄漂移（uma-sniffkit 根因：漏报=骗人）。
@@ -125,6 +126,7 @@ const ENDPOINTS: &[&str] = &[
     "/debug/resource_meta_probe",
     "/debug/resource_meta_schema",
     "/debug/meta_sql",
+    "/debug/class_full",
     "/debug/resource_meta_sql",
     "/debug/resource_reads",
     "/debug/resource_storage",
@@ -10654,6 +10656,10 @@ fn handle_http(mut stream: std::net::TcpStream) {
         }
     } else if path == "/debug/resource_storage" {
         debug_resource_storage()
+    } else if path.starts_with("/debug/class_full") {
+        // v3.32-cf: 一次导出合成 metadata 所需的全量类信息（token/flags/parent/interfaces/generic/nested）
+        let cn = parse_query(&full_uri, "name");
+        crate::class_full::run(&cn)
     } else if path.starts_with("/debug/resource_meta_sql") || path.starts_with("/debug/meta_sql") {
         // v3.32-mtm: 进程内 sqlite3mc 直开 meta 跑 SQL（TSV 输出）
         let sql = parse_query(&full_uri, "sql");
