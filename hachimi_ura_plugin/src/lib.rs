@@ -125,6 +125,7 @@ const ENDPOINTS: &[&str] = &[
     "/debug/resource_meta_probe",
     "/debug/resource_meta_schema",
     "/debug/meta_sql",
+    "/debug/resource_meta_sql",
     "/debug/resource_reads",
     "/debug/resource_storage",
     "/debug/sc_effect",
@@ -10653,7 +10654,7 @@ fn handle_http(mut stream: std::net::TcpStream) {
         }
     } else if path == "/debug/resource_storage" {
         debug_resource_storage()
-    } else if path.starts_with("/debug/meta_sql") {
+    } else if path.starts_with("/debug/resource_meta_sql") || path.starts_with("/debug/meta_sql") {
         // v3.32-mtm: 进程内 sqlite3mc 直开 meta 跑 SQL（TSV 输出）
         let sql = parse_query(&full_uri, "sql");
         let ci = |k: &str, d: i32| -> i32 { parse_query(&full_uri, k).parse::<i32>().unwrap_or(d) };
