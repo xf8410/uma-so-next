@@ -90,7 +90,7 @@ jobs:
                    ci_patch11.py ci_patch12.py ci_patch13.py ci_patch14.py ci_patch15.py \
                    ci_patch16.py ci_patch17.py ci_patch18.py ci_patch19.py ci_patch20.py \
                    ci_patch21.py ci_patch23.py ci_patch24.py ci_patch25.py \
-                   ci_patch41.py ci_patch42.py; do
+                   ci_patch41.py; do
             echo "--- $p"
             python3 "$p" 2>&1 | tee -a /tmp/patch.log
             test "${PIPESTATUS[0]}" -eq 0 || { echo "::error::patch failed: $p"; exit 1; }
@@ -147,6 +147,15 @@ jobs:
           SO=target/aarch64-linux-android/release/libhachimi_ura.so
           ls -la "$SO"; sha256sum "$SO"
           echo "so_size=$(stat -c%s "$SO")" | tee /tmp/size.txt
+      - name: 产物端点数校验（wf_* 必须在）
+        run: |
+          set -e
+          SO=target/aarch64-linux-android/release/libhachimi_ura.so
+          for k in "/debug/wf_arm" "/debug/wf_report"; do
+            grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 $k"; exit 1; }
+          done
+          echo "wf_* 端点已在产物中"
+
       - name: verify
         working-directory: hachimi_ura_plugin
         run: |
