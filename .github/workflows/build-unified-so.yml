@@ -235,6 +235,14 @@ jobs:
           tail -40 /tmp/check-festa.txt
 
       # ---------------------------------------------------------------- 门禁
+      - name: 产物端点数校验（wf_* 必须在）
+        run: |
+          set -e
+          SO=$(ls target/aarch64-linux-android/release/libhachimi_ura.so)
+          for k in "/debug/wf_arm" "/debug/wf_report"; do
+            grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 $k"; exit 1; }
+          done
+
       - name: 不闪退门禁（12 道）
         id: gates
         run: |
