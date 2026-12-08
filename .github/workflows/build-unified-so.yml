@@ -186,6 +186,15 @@ jobs:
             grep -aq -- "$k" "$LIB" || { echo "::error::ci_patch48 注入缺失: $k"; exit 1; }
           done
 
+      - name: watch_fault 探针接入（ci_patch42，幂等，活链锚点）
+        working-directory: hachimi_ura_plugin
+        run: |
+          set -e
+          python3 ci_patch42.py 2>&1 | tee /tmp/wf.txt
+          for k in "mod watch_fault;" "watch_fault::dispatch"; do
+            grep -aq -- "$k" src/lib.rs || { echo "::error::watch_fault 注入缺失: $k"; exit 1; }
+          done
+
       - name: 顶层同名定义体检（只报告，不阻断）
         run: |
           python3 unified/dup_check.py hachimi_ura_plugin/src/lib.rs 2>&1 | tee /tmp/dup.txt || true
