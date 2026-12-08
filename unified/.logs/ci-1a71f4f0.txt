@@ -1,0 +1,198 @@
+# build-unified-so 失败自诊 sha=1a71f4f0 2026-12-08T12:39:48Z
+features=--features matsuri gate_mode=strict
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: x86_64-unknown-linux-gnu
+release: 1.97.1
+LLVM version: 22.1.6
+
+## error 块（每个带 12 行上下文）
+300:error[E0423]: expected value, found built-in attribute `path`
+301-     --> src/lib.rs:14264:54
+302-      |
+303-14264 |     if let Some(_wf) = crate::watch_fault::dispatch(&path, &full_uri) { return _wf; }
+304-      |                                                      ^^^^ not a value
+305-      |
+306-help: consider importing this function instead
+307-      |
+308-  266 + use crate::unified_log::path;
+309-      |
+310-
+311:error[E0425]: cannot find value `full_uri` in this scope
+312-     --> src/lib.rs:14264:61
+313-      |
+314-14264 |     if let Some(_wf) = crate::watch_fault::dispatch(&path, &full_uri) { return _wf; }
+315-      |                                                             ^^^^^^^^ not found in this scope
+316-
+317-warning: unused doc comment
+318-     --> src/lib.rs:12266:5
+319-      |
+320-12266 |       /// ★ v3.24.14: position → bond_threshold from MasterDB unique_effect
+321-      |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+322-12267 | /     let mut bond_threshold_by_position: std::collections::HashMap<i32, i32> =
+323-12268 | |         std::collections::HashMap::new();
+--
+340:error[E0308]: mismatched types
+341-     --> src/lib.rs:14264:80
+342-      |
+343-14263 | fn handle_http(mut stream: std::net::TcpStream) {
+344-      |                                                - help: try adding a return type: `-> std::string::String`
+345-14264 |     if let Some(_wf) = crate::watch_fault::dispatch(&path, &full_uri) { return _wf; }
+346-      |                                                                                ^^^ expected `()`, found `String`
+347-
+348-warning: value assigned to `visibility` is never read
+349-   --> src/k_batch.rs:770:13
+350-    |
+351-770 |             visibility = "post_choice_pre_ui";
+352-    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this value is reassigned later and never used
+--
+571:error: could not compile `hachimi_ura` (lib) due to 3 previous errors; 30 warnings emitted
+
+## error 行汇总
+300:error[E0423]: expected value, found built-in attribute `path`
+311:error[E0425]: cannot find value `full_uri` in this scope
+340:error[E0308]: mismatched types
+571:error: could not compile `hachimi_ura` (lib) due to 3 previous errors; 30 warnings emitted
+
+## check 尾部 80
+      |                     ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+     --> src/lib.rs:19439:37
+      |
+19206 |     unsafe {
+      |     ------ because it's nested under this `unsafe` block
+...
+19439 |                 let changed = f(ui, unsafe { GUI_PORT_BUF.as_mut_ptr() as *mut c_char }, 8);
+      |                                     ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+     --> src/lib.rs:19441:21
+      |
+19206 |     unsafe {
+      |     ------ because it's nested under this `unsafe` block
+...
+19441 |                     unsafe {
+      |                     ^^^^^^ unnecessary `unsafe` block
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:20123:9
+      |
+20123 |     let mut dream_overflow = false;
+      |         ----^^^^^^^^^^^^^^
+      |         |
+      |         help: remove this `mut`
+
+warning: value assigned to `min_level` is never read
+     --> src/lib.rs:20299:9
+      |
+20299 |         min_level = 0;
+      |         ^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:22823:20
+      |
+22823 |                 Ok(mut stmt) => stmt.column_names().iter().map(|s| s.to_string()).collect(),
+      |                    ----^^^^
+      |                    |
+      |                    help: remove this `mut`
+
+warning: unused variable: `total`
+     --> src/lib.rs:25179:9
+      |
+25179 |     let total = all.len();
+      |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_total`
+
+warning: value assigned to `all_events_count` is never read
+     --> src/lib.rs:28765:37
+      |
+28765 |       let mut all_events_count: i32 = 0;
+      |                                       ^ this value is reassigned later and never used
+...
+28804 | /             all_events_count = conn
+28805 | |                 .query_row("SELECT COUNT(*) FROM single_mode_story_data", [], |r| {
+28806 | |                     r.get(0)
+28807 | |                 })
+28808 | |                 .unwrap_or(0);
+      | |_____________________________- `all_events_count` is overwritten here before the previous value is read
+
+warning: unused variable: `ds_class`
+     --> src/lib.rs:29294:9
+      |
+29294 |     let ds_class = get_class_from_object(ds_obj);
+      |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_ds_class`
+
+warning: unused variable: `is_literal`
+     --> src/lib.rs:30318:13
+      |
+30318 |         let is_literal = match field_get_flags {
+      |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_is_literal`
+
+Some errors have detailed explanations: E0308, E0423, E0425.
+For more information about an error, try `rustc --explain E0308`.
+warning: `hachimi_ura` (lib) generated 30 warnings
+warning: hachimi_ura@3.32.0: SO embedded AI: umaai-matsuri=60335fb510a36133d3cb21ac3d7e0d318af09f73 umaai-next=2f34bbf46f89731404d7a78b5be5b154608b1ac3
+error: could not compile `hachimi_ura` (lib) due to 3 previous errors; 30 warnings emitted
+
+## build 尾部 80
+
+## 同名定义体检
+顶格定义共 482 个（fn/struct/enum/union），按名字去重后 482 个
+没有顶层同名定义 —— E0428/E0119 的重复定义风险为 0
+
+## 链
+        | ci_patch32: 已应用，跳过
+        | ci_patch33: 已应用，跳过
+        | ci_patch35: 已应用，跳过
+        | ci_patch36: 已应用，跳过
+        | ci_turn_journal: 已应用（检测到 JournalRow），跳过
+[  0.2s] ci_patch37.py      rc=0
+        | ::warning::ci_patch37: src/lib.rs:10973: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11021: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11051: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:29300: no immediately paired status statement; skipped
+        | ::warning::ci_patch37: src/lib.rs:29335: no immediately paired status statement; skipped
+[  0.1s] ci_patch39.py      rc=0
+        | ::warning::ci_patch39: worker closure matches=1
+        | ::warning::ci_patch39: worker loop matches=1
+        | ::warning::ci_patch39: idle branch matches=0
+        | ::warning::ci_patch39: mt_recompute [three arguments] matches=1
+        | ::warning::ci_patch39: identity gate [whole source] matches=1
+[  0.0s] ci_patch40.py      rc=0
+        |  27|                     d.chosen,
+        |  28|                     d.kind,
+        |  29|                     d.note.clone(),
+        |  30|                     d.action_desc.clone(),
+        | ===== END status_json =====
+[  0.0s] ci_patch41.py      rc=0
+        | ci_patch41: ['mod k_batch(+5)', 'dispatch branch']
+[  0.0s] ci_patch42.py      rc=0
+        | ci_patch42: handle_http 首行 dispatch
+自检：11 条锚点全部命中
+
+总装完成：lib.rs 1292481 字节
+
+## 42
+  mod: 已挂上 mod unified_log;
+  install: 已插入函数开头
+  chain: 已插入函数末尾
+  heartbeat: 已插入 worker loop（502 个字符）
+patched src/lib.rs: 1270178 -> 1271006 bytes
+
+## 门禁
+
+## 43
+/home/runner/work/uma-so-next/uma-so-next/unified/ci_patch43.py:28: SyntaxWarning: "\|" is an invalid escape sequence. Such sequences will not work in the future. Did you mean "\\|"? A raw string is also an option.
+  | 3 | `    } else if path == "/" \|\| path == "/health" {` | 前面插 `/debug/unified` 分支 |
+  BUILD_ID: 已插入
+  端点分支: 已插入 /debug/unified
+  启动白名单: 已加 /debug/unified
+  端点总表: 已加 /debug/unified
+patched src/lib.rs: 1271006 -> 1271927 bytes
+
+## 44
+已应用
