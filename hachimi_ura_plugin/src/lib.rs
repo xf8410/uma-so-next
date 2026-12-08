@@ -31,6 +31,7 @@ mod meta_sql;
 mod class_full;
 mod meta_grab;
 mod meta_hint;
+mod watch_fault;
 
 // ★ 端点单一真相源：/health 的 endpoints 与 404 的 available 共用此表，
 //   杜绝三份清单手抄漂移（uma-sniffkit 根因：漏报=骗人）。
@@ -10660,6 +10661,14 @@ fn handle_http(mut stream: std::net::TcpStream) {
         }
     } else if path == "/debug/resource_storage" {
         debug_resource_storage()
+    } else if path.starts_with("/debug/wf_arm") {
+        let a = parse_query(&full_uri, "addr");
+        let l = parse_query(&full_uri, "len");
+        let wf_addr = u64::from_str_radix(a.trim_start_matches("0x"), 16).unwrap_or(0);
+        let wf_len = u64::from_str_radix(l.trim_start_matches("0x"), 16).unwrap_or(0x1000);
+        crate::watch_fault::arm(wf_addr, wf_len)
+    } else if path.starts_with("/debug/wf_report") {
+        crate::watch_fault::report()
     } else if path.starts_with("/debug/meta_hint") {
         let cn = parse_query(&full_uri, "name");
         crate::meta_hint::run(&cn)
