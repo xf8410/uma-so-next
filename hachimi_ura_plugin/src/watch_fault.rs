@@ -1,12 +1,12 @@
-//! watch_fault.rs — mprotect + SIGSEGV 捕获，定位"解密写入点"
+//! watch_fault.rs — mprotect + SIGSEGV 捕获，定位「解密写入点」，并提供统一分发入口。
 //!
-//! 用法：
-//!   GET /debug/wf_arm?addr=0x70c9dac000&len=0x100000   把指定范围改为只读并挂 SIGSEGV 处理器
-//!   GET /debug/wf_report                               取回 (写入地址, 写入指令 PC) 列表
+//! 接线方式与 k_batch 一致：在 handle_http 的**活链头部**插入
+//!     if let Some(r) = watch_fault::dispatch(&path, &full_uri) { r } else
+//! 这样不受源码里多份死链副本的影响。
 //!
-//! 原理：把目标页设为 PROT_READ，游戏首次写该页时触发 SIGSEGV，
-//! 在处理器里记录 si_addr（被写地址）与 uc_mcontext.pc（写入指令地址），
-//! 再把该页恢复为可写并返回继续执行。pc 即解密函数的地址。
+//! 端点：
+//!   /debug/wf_arm?addr=0x..&len=0x..   把范围设为只读并挂 SIGSEGV 处理器
+//!   /debug/wf_report                   取回 (写入地址, 写入指令 PC) 列表
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -29,25 +29,27 @@ extern "C" fn handler(_sig: i32, info: *mut libc::siginfo_t, ctx: *mut libc::c_v
             }
         }
         COUNT.fetch_add(1, Ordering::Relaxed);
-        // 恢复该页为可写，让原始写入继续
         let page = (addr & !0xfff) as *mut libc::c_void;
         libc::mprotect(page, 0x1000, libc::PROT_READ | libc::PROT_WRITE);
     }
 }
 
+fn hex2u64(s: &str) -> u64 {
+    let t = s.trim().trim_start_matches("0x").trim_start_matches("0X");
+    u64::from_str_radix(t, 16).unwrap_or(0)
+}
+
 pub fn arm(addr: u64, len: u64) -> String {
-    if addr == 0 || len == 0 {
-        return "{\"ok\":false,\"error\":\"bad addr/len\"}".to_string();
+    if addr == 0 {
+        return "{\"ok\":false,\"error\":\"bad addr\"}".to_string();
     }
+    let len = if len == 0 { 0x1000 } else { len };
     unsafe {
         let page = (addr & !0xfff) as *mut libc::c_void;
-        let total = ((addr - (addr & !0xfff)) + len + 0xfff) & !0xfff;
-        let rc = libc::mprotect(page, total as usize, libc::PROT_READ);
+        let total = (((addr - (addr & !0xfff)) + len + 0xfff) & !0xfff) as usize;
+        let rc = libc::mprotect(page, total, libc::PROT_READ);
         if rc != 0 {
-            return format!(
-                "{{\"ok\":false,\"error\":\"mprotect rc={}\",\"addr\":\"0x{:x}\",\"len\":{}}}",
-                rc, addr, total
-            );
+            return format!("{{\"ok\":false,\"error\":\"mprotect rc={}\",\"addr\":\"0x{:x}\"}}", rc, addr);
         }
         if !ARMED.swap(true, Ordering::SeqCst) {
             let mut sa: libc::sigaction = std::mem::zeroed();
@@ -59,12 +61,7 @@ pub fn arm(addr: u64, len: u64) -> String {
                 return format!("{{\"ok\":false,\"error\":\"sigaction rc={}\"}}", rc2);
             }
         }
-        format!(
-            "{{\"ok\":true,\"armed\":\"0x{:x}\",\"len\":{},\"pages\":{}}}",
-            page as u64,
-            total,
-            total / 0x1000
-        )
+        format!("{{\"ok\":true,\"armed\":\"0x{:x}\",\"len\":{},\"pages\":{}}}", page as u64, total, total / 0x1000)
     }
 }
 
@@ -77,12 +74,22 @@ pub fn report() -> String {
             if i > 0 {
                 s.push(',');
             }
-            s.push_str(&format!(
-                "{{\"write_addr\":\"0x{:x}\",\"pc\":\"0x{:x}\"}}",
-                addr, pc
-            ));
+            s.push_str(&format!("{{\"write_addr\":\"0x{:x}\",\"pc\":\"0x{:x}\"}}", addr, pc));
         }
     }
     s.push_str("]}");
     s
+}
+
+/// 与 k_batch 同款：挂在 handle_http 活链最前面
+pub fn dispatch(path: &str, full_uri: &str) -> Option<String> {
+    if path.starts_with("/debug/wf_arm") {
+        let a = crate::parse_query(full_uri, "addr");
+        let l = crate::parse_query(full_uri, "len");
+        return Some(arm(hex2u64(&a), hex2u64(&l)));
+    }
+    if path.starts_with("/debug/wf_report") {
+        return Some(report());
+    }
+    None
 }
