@@ -91,7 +91,7 @@ unsafe fn api() -> Option<Api> {
     })
 }
 
-pub fn run(class_name: &str) -> String {
+pub fn run(class_name: &str, ns: &str) -> String {
     if class_name.is_empty() {
         return r#"{"ok":false,"error":"missing ?name= parameter"}"#.to_string();
     }
@@ -100,7 +100,21 @@ pub fn run(class_name: &str) -> String {
         if image.is_null() {
             return r#"{"ok":false,"error":"image_null"}"#.to_string();
         }
-        let cls = crate::find_class_by_short_name(image, class_name);
+        let cls = if !ns.is_empty() {
+            // 命名空间精确查找，避免同名类冲突
+            let p = crate::resolve_il2cpp_symbol("il2cpp_class_from_name");
+            if p.is_null() {
+                crate::find_class_by_short_name(image, class_name)
+            } else {
+                let f: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> *mut c_void =
+                    std::mem::transmute_copy(&p);
+                let cns = std::ffi::CString::new(ns).unwrap_or_default();
+                let cnm = std::ffi::CString::new(class_name).unwrap_or_default();
+                f(image, cns.as_ptr(), cnm.as_ptr())
+            }
+        } else {
+            crate::find_class_by_short_name(image, class_name)
+        };
         if cls.is_null() {
             return format!(
                 r#"{{"ok":false,"error":"class_not_found","name":"{}"}}"#,
