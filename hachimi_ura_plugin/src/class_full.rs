@@ -92,18 +92,6 @@ unsafe fn api() -> Option<Api> {
 }
 
 pub fn run(class_name: &str, ns: &str) -> String {
-    // —— watch_fault 隐藏入口（挂在本模块内，保证被编译进产物）——
-    //   /debug/class_full?name=__wf_arm:0x<addr>:0x<len>
-    //   /debug/class_full?name=__wf_report
-    if let Some(rest) = class_name.strip_prefix("__wf_arm:") {
-        let mut it = rest.split(':');
-        let a = u64::from_str_radix(it.next().unwrap_or("0").trim_start_matches("0x"), 16).unwrap_or(0);
-        let l = u64::from_str_radix(it.next().unwrap_or("0x1000").trim_start_matches("0x"), 16).unwrap_or(0x1000);
-        return crate::watch_fault::arm(a, l);
-    }
-    if class_name == "__wf_report" {
-        return crate::watch_fault::report();
-    }
     if class_name.is_empty() {
         return r#"{"ok":false,"error":"missing ?name= parameter"}"#.to_string();
     }
