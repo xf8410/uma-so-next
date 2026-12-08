@@ -110,7 +110,7 @@ pub fn run(class_name: &str, ns: &str) -> String {
                     std::mem::transmute_copy(&p);
                 let cns = std::ffi::CString::new(ns).unwrap_or_default();
                 let cnm = std::ffi::CString::new(class_name).unwrap_or_default();
-                f(image, cns.as_ptr(), cnm.as_ptr())
+                f(image as *mut c_void, cns.as_ptr(), cnm.as_ptr())
             }
         } else {
             crate::find_class_by_short_name(image, class_name)
