@@ -131,6 +131,26 @@ jobs:
             echo "  bridge $k: $c"
             test "$c" -ge 1 || { echo "::error::missing bridge $k"; exit 1; }
           done
+      - name: 源码观测（打补丁后，全量日志）
+        run: |
+          set +e
+          echo "===== lib.rs 概况 ====="
+          ls -l hachimi_ura_plugin/src/lib.rs
+          sha256sum hachimi_ura_plugin/src/lib.rs
+          wc -c hachimi_ura_plugin/src/lib.rs
+          echo "===== watch_fault 相关命中 ====="
+          grep -c "watch_fault" hachimi_ura_plugin/src/lib.rs || echo "0 命中"
+          grep -n "mod watch_fault;" hachimi_ura_plugin/src/lib.rs | head -5
+          grep -n "watch_fault::dispatch" hachimi_ura_plugin/src/lib.rs | head -5
+          echo "===== handle_http 定义与其后 3 行 ====="
+          grep -n -A3 "fn handle_http" hachimi_ura_plugin/src/lib.rs | head -20
+          echo "===== class_full 哨兵 ====="
+          ls -l hachimi_ura_plugin/src/class_full.rs
+          grep -n "__wf_arm\|__wf_report" hachimi_ura_plugin/src/class_full.rs | head -10
+          echo "===== watch_fault.rs ====="
+          ls -l hachimi_ura_plugin/src/watch_fault.rs
+          head -20 hachimi_ura_plugin/src/watch_fault.rs
+
       - name: build
         working-directory: hachimi_ura_plugin
         run: |
@@ -156,6 +176,24 @@ jobs:
             if grep -aq -- "$k" "$SO"; then echo "OK $k"; else echo "::warning::产物缺少 $k（不阻断）"; fi
           done
           echo "wf_* 端点已在产物中"
+
+      - name: 产物观测（.so 字符串与符号，全量日志）
+        run: |
+          set +e
+          SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
+          ls -l "$SO"
+          sha256sum "$SO"
+          echo "===== 关键字符串计数 ====="
+          for k in "__wf_arm" "__wf_report" "watch_fault" "/debug/wf_arm" "class_full" "meta_hint"; do
+            n=$(grep -ac -- "$k" "$SO" 2>/dev/null || echo 0)
+            echo "  $k = $n"
+          done
+          echo "===== 字符串字节位置（前 5）====="
+          grep -abo "__wf_arm" "$SO" | head -5
+          echo "===== 动态符号里含 wf 的 ====="
+          (command -v llvm-nm >/dev/null && llvm-nm -D "$SO" | grep -i "wf\|watch_fault" | head -20) || echo "(无 llvm-nm)"
+          echo "===== 反汇编搜哨兵引用（aarch64 objdump 前 5 处）====="
+          (command -v llvm-objdump >/dev/null && llvm-objdump -d "$SO" | grep -n "__wf_arm" | head -5) || echo "(无 llvm-objdump)"
 
       - name: verify
         working-directory: hachimi_ura_plugin
@@ -218,6 +256,17 @@ jobs:
           git add docs/CI_LAST_ERROR.md
           git commit -m "ci: 记录失败日志 ${GITHUB_SHA:0:8}" || true
           git push || true
+      - name: 上传源码快照（供离线核对）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: src-snapshot
+          path: |
+            hachimi_ura_plugin/src/lib.rs
+            hachimi_ura_plugin/src/class_full.rs
+            hachimi_ura_plugin/src/watch_fault.rs
+          if-no-files-found: warn
+
       - name: publish
         if: success()
         env:
