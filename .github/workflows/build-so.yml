@@ -144,15 +144,16 @@ jobs:
             grep -nE -A 10 "^error" /tmp/build.log | head -80
             exit 1
           fi
-          SO=target/aarch64-linux-android/release/libhachimi_ura.so
+          SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
           ls -la "$SO"; sha256sum "$SO"
           echo "so_size=$(stat -c%s "$SO")" | tee /tmp/size.txt
       - name: 产物端点数校验（wf_* 必须在）
         run: |
           set -e
           SO=target/aarch64-linux-android/release/libhachimi_ura.so
+          ls -l "$SO" || true
           for k in "/debug/wf_arm" "/debug/wf_report"; do
-            grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 $k"; exit 1; }
+            if grep -aq -- "$k" "$SO"; then echo "OK $k"; else echo "::error::产物缺少 $k"; exit 1; fi
           done
           echo "wf_* 端点已在产物中"
 
