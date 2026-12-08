@@ -10668,9 +10668,10 @@ fn handle_http(mut stream: std::net::TcpStream) {
         crate::meta_grab::run(24)
 
     } else if path.starts_with("/debug/class_full") {
-        // v3.32-cf: 一次导出合成 metadata 所需的全量类信息（token/flags/parent/interfaces/generic/nested）
+        // v3.32-cf2: 支持 &ns= 命名空间精确查找（覆盖全部 55k 类）
         let cn = parse_query(&full_uri, "name");
-        crate::class_full::run(&cn)
+        let cns = parse_query(&full_uri, "ns");
+        crate::class_full::run(&cn, &cns)
     } else if path.starts_with("/debug/resource_meta_sql") || path.starts_with("/debug/meta_sql") {
         // v3.32-mtm: 进程内 sqlite3mc 直开 meta 跑 SQL（TSV 输出）
         let sql = parse_query(&full_uri, "sql");
