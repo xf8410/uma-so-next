@@ -1,0 +1,45 @@
+# build-unified-so 失败自诊 sha=6a0c6937 2026-12-08T11:42:25Z
+features=--features matsuri gate_mode=strict
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: x86_64-unknown-linux-gnu
+release: 1.97.1
+LLVM version: 22.1.6
+
+## error 块（每个带 12 行上下文）
+
+## error 行汇总
+
+## check 尾部 80
+
+## build 尾部 80
+
+## 同名定义体检
+
+## 链
+备份原文 → unified/.merge-state/lib.rs.orig（0 字节）
+[  0.0s] ci_patch.py        rc=1
+        | ::error::ci_patch: anchor 'mod ui_rename;' count=0
+Traceback (most recent call last):
+  File "/home/runner/work/uma-so-next/uma-so-next/unified/merge_chain.py", line 274, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/home/runner/work/uma-so-next/uma-so-next/unified/merge_chain.py", line 270, in main
+    return cmd_apply(a.only_from, a.strict)
+  File "/home/runner/work/uma-so-next/uma-so-next/unified/merge_chain.py", line 220, in cmd_apply
+    rest = ", ".join(s["step"] for s in CHAIN[len(steps):]) or "无"
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/uma-so-next/uma-so-next/unified/merge_chain.py", line 220, in <genexpr>
+    rest = ", ".join(s["step"] for s in CHAIN[len(steps):]) or "无"
+                     ~^^^^^^^^
+TypeError: string indices must be integers, not 'str'
+
+## 42
+
+## 门禁
+
+## 43
+
+## 44
