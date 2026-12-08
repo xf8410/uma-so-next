@@ -74,7 +74,7 @@ ASSEMBLY = ["ci_patch26.py"]
 #   37 = 指标/日志落盘补充
 #   39 = worker 活跃门 + 身份门（防「开自动后 3 分钟一崩」）
 #   40 = 只打印，不改文件（给外部工具校准锚点）
-TAIL = ["ci_patch37.py", "ci_patch39.py", "ci_patch40.py"]
+TAIL = ["ci_patch37.py", "ci_patch39.py", "ci_patch40.py", "ci_patch41.py", "ci_patch42.py"]
 
 CHAIN = HEAD + ASSEMBLY + TAIL
 
