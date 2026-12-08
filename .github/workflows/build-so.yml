@@ -151,6 +151,28 @@ jobs:
           ls -l hachimi_ura_plugin/src/watch_fault.rs
           head -20 hachimi_ura_plugin/src/watch_fault.rs
 
+      - name: 编译溯源（哪个源文件被编译 / 全仓副本哈希）
+        run: |
+          set +e
+          echo "===== git ====="
+          git rev-parse HEAD
+          git status --porcelain | head -20
+          echo "===== 全仓 class_full.rs 副本 ====="
+          find . -name "class_full.rs" -not -path "./vendor/*" -exec md5sum {} \; 2>/dev/null | head -20
+          echo "===== 全仓 lib.rs 副本（排除 vendor）====="
+          find . -name "lib.rs" -not -path "./vendor/*" -exec sh -c 'printf "%s " "$(md5sum "$1" | cut -d" " -f1)"; wc -c < "$1" | tr -d "\n"; printf " %s\n" "$1"' _ {} \; 2>/dev/null | head -20
+          echo "===== rustc 实际编译的 crate root ====="
+          cd hachimi_ura_plugin
+          FEAT=""
+          if [ "" != "false" ]; then FEAT="--features matsuri"; fi
+          cargo build --release --color never --target aarch64-linux-android $FEAT -v 2>&1 | grep -E "Running .*rustc.*hachimi_ura|--crate-name hachimi_ura" | head -5
+          echo "===== 编译后立即查哨兵（同一 shell）====="
+          SO=target/aarch64-linux-android/release/libhachimi_ura.so
+          ls -l "$SO"
+          for k in "__wf_arm" "watch_fault" "class_full"; do
+            printf "  %s = " "$k"; grep -ac -- "$k" "$SO" || echo 0
+          done
+
       - name: build
         working-directory: hachimi_ura_plugin
         run: |

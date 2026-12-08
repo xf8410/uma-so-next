@@ -37,3 +37,5 @@ print("ci_patch42:", ", ".join(changed) if changed else "already applied")
 # trigger build-so (path filter)
 
 # ci-logs-trigger
+
+# probe2-trigger
