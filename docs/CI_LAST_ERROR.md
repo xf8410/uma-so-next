@@ -1,19 +1,51 @@
 # CI 最近一次失败日志
 
-- run: 48054994778
-- sha: 44185ab5c7b253365eee729f2ceeafb3ce74fae1
+- run: 48062842255
+- sha: 3d8059a4f17bf05e7c91a606053e5441b06d0dab
 
 ## 大小
 ```
+so_size=
 ```
 ## cargo error
 ```
 ```
 ## cargo 尾部
 ```
+      |          +++
+
+warning: direct cast of function item into an integer
+  --> src/watch_fault.rs:56:39
+   |
+56 |             sa.sa_sigaction = handler as usize;
+   |                                       ^^^^^^^^
+   |
+help: first cast to a pointer `as *const ()`
+   |
+56 |             sa.sa_sigaction = handler as *const () as usize;
+   |                                       ++++++++++++
+
+warning: `sys_siglongjmp` redeclares `siglongjmp` with a different signature
+    --> src/lib.rs:1582:5
+     |
+1582 |     #[link_name = "siglongjmp"]
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this signature doesn't match the previous declaration
+     |
+    ::: src/signal_guard.rs:27:5
+     |
+  27 |     #[link_name = "siglongjmp"]
+     |     --------------------------- `siglongjmp` previously declared here
+     |
+     = note: expected `unsafe extern "C" fn(*mut u8, i32) -> !`
+                found `unsafe extern "C" fn(*const u8, i32) -> !`
+     = note: `#[warn(clashing_extern_declarations)]` on by default
+
+warning: `hachimi_ura` (lib) generated 215 warnings (run `cargo fix --lib -p hachimi_ura` to apply 100 suggestions)
+    Finished `release` profile [optimized] target(s) in 1m 46s
 ```
 ## patch 尾部
 ```
+  mt_fix_person_dist(frame): 2
 ci_patch23: all anchors ok
 patched src/matsuri_bridge.rs: 35851 -> 37260 bytes
   need_init blocks: 1
@@ -38,7 +70,6 @@ ci_patch35: OK  lib.rs 1263707 -> 1264618 字符（/health 加 refactor 观测�
 ci_patch36: OK  lib.rs 1264618 -> 1265036 字符，auth_capture.rs 14441 -> 14479 字符
 ci_turn_journal: 应用完成
 ci_patch41: ['mod k_batch(+5)', 'dispatch branch']
-anchor not found: route chain head
 ```
 ## verify 尾部
 ```
