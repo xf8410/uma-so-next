@@ -1,0 +1,363 @@
+name: build-unified-so
+
+# 手机端「一个 SO」：把 uma-so 全线功能装进同一个 libhachimi_ura.so。
+#
+# 与 build-so.yml 的区别（不是替代关系，两条线都能跑）：
+#   build-so.yml      —— 只跑到 ci_patch25，产出「验证过的保守版」
+#   build-unified-so  —— 链 1→40 + 日志接入 + festa 移植 + 12 道门禁
+#
+# 只做 Android/arm64（PC 线 uma-so-pc 明确不在范围内）。
+#
+# 实测结论（2026-12-04，见 unified/.logs/brief-*.txt 与 ci-*.txt）：
+#   - 链 29 步全部 rc=0；ci_turn_journal 幂等后不再报 E0119/E0428
+#   - 12 个 mod 本来就挂着，「孤儿模块」是伪问题
+#   - hook_guard! 全仓 0 处（44 个 extern hook 裸调用）、signal_guard 0 处调用
+#   - MT_LAST_HIT / WorkSingleModeCharaData 都在 → 两道关键防崩门本来就有
+#   - 自检脚本自己也曾把构建线干掉（heredoc 版 dup 检查 exit 1），已抽成 dup_check.py 且永不 fail
+#
+# 失败会把日志提交成 unified/.logs/ci-<sha>.txt（手机读得完）；
+# paths 不含 unified/.logs/**，避免自激循环。
+# cargo 一律 --color never：带 ANSI 色码时 `^error` grep 不到。
+
+on:
+  workflow_dispatch:
+    inputs:
+      matsuri:
+        description: "编入 matsuri 决策栈（matsuri_bridge 依赖它，关掉可能编不过）"
+        required: false
+        default: "true"
+      festa:
+        description: "移植 festa（剧本15）段"
+        required: false
+        default: "true"
+      gate_mode:
+        description: "门禁模式：strict=FAIL 不出货 / report=只记录"
+        required: false
+        default: "strict"
+  push:
+    paths:
+      - "unified/*.py"
+      - "unified/*.md"
+      - "hachimi_ura_plugin/**"
+      - ".github/workflows/build-unified-so.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: unified-so-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      FEATURE_FLAG: ${{ inputs.matsuri == 'false' && '' || '--features matsuri' }}
+      GATE_MODE: ${{ inputs.gate_mode || 'strict' }}
+      FESTA: ${{ inputs.festa || 'true' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境信息
+        run: |
+          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          python3 -V; nproc; df -h / | tail -1
+          rustc -Vv | tee /tmp/rustc.txt
+
+      - name: rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: ndk env
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "CC_aarch64_linux_android=$BIN/aarch64-linux-android24-clang"
+            echo "AR_aarch64_linux_android=$BIN/llvm-ar"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android24-clang"
+          } >> "$GITHUB_ENV"
+          echo "NDK=$NDK"
+
+      - name: fake libgcc (panic=unwind 链接兼容)
+        run: |
+          set -e
+          mkdir -p /tmp/fake_libunwind
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$BIN/llvm-ar" rcs /tmp/fake_libunwind/libgcc.a
+          echo "RUSTFLAGS=-L /tmp/fake_libunwind" >> "$GITHUB_ENV"
+
+      - name: vendor matsuri
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/umaai-project/umaai-matsuri.git vendor/matsuri 2>&1 | tee /tmp/vendor.txt
+          cd vendor/matsuri
+          git submodule update --init --depth 1 umaai_next 2>&1 | tee -a /tmp/vendor.txt || {
+            rm -rf umaai_next
+            git clone --depth 1 https://github.com/umaai-project/umaai-next.git umaai_next 2>&1 | tee -a /tmp/vendor.txt
+          }
+          ls crates | tee -a /tmp/vendor.txt
+          ls umaai_next/crates | tee -a /tmp/vendor.txt
+
+      - name: vendor gamedata
+        run: |
+          set -e
+          rm -rf vendor/gamedata && mkdir -p vendor/gamedata
+          for f in constants.json umaDB.json cardDB.json events.json text_data_dict.json manifest.json; do
+            if [ -s "vendor/matsuri/data/$f" ]; then
+              cp "vendor/matsuri/data/$f" "vendor/gamedata/$f"
+            elif [ -s "vendor/matsuri/umaai_next/gamedata/$f" ]; then
+              cp "vendor/matsuri/umaai_next/gamedata/$f" "vendor/gamedata/$f"
+            else
+              echo "::error::missing gamedata/$f"; exit 1
+            fi
+          done 2>&1 | tee -a /tmp/vendor.txt
+          python3 hachimi_ura_plugin/patch_gamedata.py 2>&1 | tee -a /tmp/vendor.txt
+          sed -i -E "s/(=[[:space:]]*\{ *workspace *= *true *), *default-features *= *false/\1/" \
+            vendor/matsuri/umaai_next/crates/*/Cargo.toml || true
+
+      # ---------------------------------------------------------------- 总装
+      - name: 补丁链 1→40 全量应用
+        run: |
+          set -o pipefail
+          python3 unified/merge_chain.py --list > /tmp/chain-list.txt 2>&1
+          python3 unified/merge_chain.py --apply 2>&1 | tee /tmp/chain-apply.txt
+
+      - name: 日志功能接入（ci_patch42）
+        run: |
+          set -o pipefail
+          python3 unified/ci_patch42.py 2>&1 | tee /tmp/patch42.txt
+          LIB=hachimi_ura_plugin/src/lib.rs
+          for k in 'mod unified_log;' 'chain_panic_hook' 'ci_patch42: heartbeat'; do
+            grep -aq -- "$k" "$LIB" || { echo "::error::日志接入缺失: $k"; exit 1; }
+          done
+
+      # patched: patch43
+      - name: 版本号与自证端点接入（ci_patch43）
+        run: |
+          set -o pipefail
+          python3 unified/ci_patch43.py 2>&1 | tee /tmp/patch43.txt
+          LIB=hachimi_ura_plugin/src/lib.rs
+          for k in 'const BUILD_ID:' 'path == "/debug/unified"' '/debug/unified",'; do
+            grep -aq -- "$k" "$LIB" || { echo "::error::ci_patch43 注入缺失: $k"; exit 1; }
+          done
+          echo "PKG_VERSION=$(grep -m1 '^version' hachimi_ura_plugin/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+
+      # patched: patch44（零风险：只读 signal_guard 状态写进 unified_log，不改兜底行为）
+      - name: signal_guard 接入（ci_patch44，只读）
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 unified/ci_patch44.py 2>&1 | tee /tmp/patch44.txt || echo "::warning::ci_patch44 未应用（不影响产物）"
+          grep -aq 'ci_patch44:' hachimi_ura_plugin/src/lib.rs && echo "44=applied" || echo "44=skipped"
+
+      # patched: patch45（masterdb 可写通道 /mdb/exec，需 mdb_write.flag）
+      - name: mdb 可写通道（ci_patch45）
+        run: |
+          set -o pipefail
+          python3 unified/ci_patch45.py 2>&1 | tee /tmp/patch45.txt
+          LIB=hachimi_ura_plugin/src/lib.rs
+          for k in '"/mdb/exec",' 'fn mdb_exec_query' 'mdb_write.flag'; do
+            grep -aq -- "$k" "$LIB" || { echo "::error::ci_patch45 注入缺失: $k"; exit 1; }
+          done
+
+      # patched: patch46（发包：/net/send 哑管道，需 net_send.flag）
+      - name: 发包通道（ci_patch46）
+        run: |
+          set -o pipefail
+          python3 unified/ci_patch46.py 2>&1 | tee /tmp/patch46.txt
+          LIB=hachimi_ura_plugin/src/lib.rs
+          for k in '"/net/send",' 'fn net_send_query' 'net_send.flag'; do
+            grep -aq -- "$k" "$LIB" || { echo "::error::ci_patch46 注入缺失: $k"; exit 1; }
+          done
+
+      # patched: patch48（抓 170B 前缀：hook libnative 的 LZ4 加密入口）
+      - name: 前缀抓取（ci_patch48）
+        run: |
+          set -o pipefail
+          python3 unified/ci_patch48.py 2>&1 | tee /tmp/patch48.txt
+          LIB=hachimi_ura_plugin/src/lib.rs
+          for k in '"/api/prefix",' 'fn px_read' 'fn px_install' 'ci_patch48:'; do
+            grep -aq -- "$k" "$LIB" || { echo "::error::ci_patch48 注入缺失: $k"; exit 1; }
+          done
+
+      - name: 顶层同名定义体检（只报告，不阻断）
+        run: |
+          python3 unified/dup_check.py hachimi_ura_plugin/src/lib.rs 2>&1 | tee /tmp/dup.txt || true
+          echo "dup_check 结束（体检不阻断，真正的闸门是 cargo check）"
+
+      - name: 模块清点
+        run: python3 unified/mod_attach.py --list-orphans 2>&1 | tee /tmp/orphans.txt || true
+
+      - name: 总装后 cargo check
+        run: |
+          set -o pipefail
+          cd hachimi_ura_plugin
+          cargo check --color never --target aarch64-linux-android $FEATURE_FLAG 2>&1 | tee /tmp/check.txt | tail -40
+
+      # ---------------------------------------------------------------- festa
+      - name: 拉取 3.28.16 合并线源码
+        if: env.FESTA == 'true'
+        continue-on-error: true
+        run: |
+          curl -fsSL --retry 3 \
+            https://raw.githubusercontent.com/xf8410/uma-festa-so-build/main/hachimi_ura_plugin/src/lib.rs \
+            -o /tmp/festa_lib.rs 2>&1 | tee /tmp/festa.txt
+          ls -l /tmp/festa_lib.rs | tee -a /tmp/festa.txt
+
+      - name: festa 移植（item 级 + 依赖闭包）
+        if: env.FESTA == 'true'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 unified/port_festa.py --src /tmp/festa_lib.rs --apply 2>&1 | tee -a /tmp/festa.txt
+
+      - name: festa 移植后 check
+        if: env.FESTA == 'true'
+        continue-on-error: true
+        run: |
+          cd hachimi_ura_plugin
+          cargo check --color never --target aarch64-linux-android $FEATURE_FLAG > /tmp/check-festa.txt 2>&1 || true
+          tail -40 /tmp/check-festa.txt
+
+      # ---------------------------------------------------------------- 门禁
+      - name: 不闪退门禁（12 道）
+        id: gates
+        run: |
+          set +e
+          python3 unified/no_crash_gates.py --json /tmp/gates.json > /tmp/gates.txt 2>&1
+          rc=$?
+          echo "gate_rc=$rc" >> "$GITHUB_ENV"
+          cat /tmp/gates.txt
+          {
+            echo "### 门禁结果（rc=$rc）"
+            echo '```'
+            cat /tmp/gates.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" != "0" ] && [ "$GATE_MODE" = "strict" ]; then
+            echo "::error::门禁 FAIL（strict）——按「不能闪退」的要求，本次不出产物"
+            exit 1
+          fi
+
+      # ---------------------------------------------------------------- 构建
+      - name: cargo build (aarch64-linux-android, release)
+        run: |
+          set -o pipefail
+          cd hachimi_ura_plugin
+          cargo build --release --color never --target aarch64-linux-android $FEATURE_FLAG 2>&1 | tee /tmp/build.txt | tail -40
+
+      - name: 产物自检
+        run: |
+          set -e
+          SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
+          ls -l "$SO"
+          file "$SO" | tee /tmp/file.txt
+          file "$SO" | grep -q "ARM aarch64" || { echo "::error::不是 arm64 ELF"; exit 1; }
+          file "$SO" | grep -q "shared object" || { echo "::error::不是共享库"; exit 1; }
+          sha256sum "$SO" | tee /tmp/sha.txt
+          mkdir -p dist
+          cp "$SO" dist/libhachimi_ura-unified-v${PKG_VERSION}-arm64.so
+          for f in gates.txt chain-apply.txt patch42.txt patch43.txt patch44.txt patch45.txt patch46.txt orphans.txt dup.txt; do cp "/tmp/$f" dist/ 2>/dev/null || true; done
+          cp /tmp/gates.json dist/GATES.json 2>/dev/null || true
+          cp unified/.festa/report.md dist/FESTA_REPORT.md 2>/dev/null || true
+
+      - name: MANIFEST
+        run: |
+          set -e
+          {
+            echo "libhachimi_ura UNIFIED build"
+            echo "commit      : $commit"
+            echo "built_at    : $date"
+            echo "target      : aarch64-linux-android (Android only)"
+            echo "features    : ${FEATURE_FLAG:-none}"
+            echo "pkg_version : $PKG_VERSION"
+            echo 'build_id    : 见 /debug/unified 的 "build" 字段'
+            echo "self_check  : curl -s 127.0.0.1:18765/debug/unified"
+            echo "signal_guard: 见 diag.log 里 tag=signal_guard 的行"
+            echo "gate_mode   : $GATE_MODE (rc=${gate_rc:-?})"
+            echo "festa       : ${FESTA}"
+            echo "sha256      : $(cut -d' ' -f1 /tmp/sha.txt)"
+            echo "size_bytes  : $(stat -c %s dist/libhachimi_ura-unified-v${PKG_VERSION}-arm64.so)"
+            echo
+            echo "== 运行时日志 =="
+            echo "主路径: /sdcard/Android/data/jp.co.cygames.umamusume/files/uma_so/diag.log"
+            echo "兜底  : /sdcard/Download/hachimi_ura_logs/diag.log"
+            echo "内容  : boot 横幅 / panic(消息+位置) / 60s 心跳自检 / hook 与门禁告警"
+            echo
+            echo "== 补丁链 =="
+            grep -E '^\[' /tmp/chain-apply.txt 2>/dev/null || true
+            echo
+            echo "== 顶层同名定义 =="
+            cat /tmp/dup.txt 2>/dev/null || true
+            echo
+            echo "== 日志接入 =="
+            cat /tmp/patch42.txt 2>/dev/null || true
+            echo
+            echo "== 门禁 =="
+            tail -8 /tmp/gates.txt 2>/dev/null || true
+            echo
+            echo "替换前先备份现役 so 并记下 sha256；回滚步骤见 unified/NO_CRASH.md"
+          } | tee dist/MANIFEST.txt
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: libhachimi_ura-unified-v${{ env.PKG_VERSION }}-${{ env.commit }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      # ---------------------------------------------------------------- 自诊
+      - name: 失败自诊（把日志提交回仓，手机上可读）
+        if: failure()
+        run: |
+          set +e
+          mkdir -p unified/.logs
+          OUT="unified/.logs/ci-${GITHUB_SHA:0:8}.txt"
+          {
+            echo "# build-unified-so 失败自诊 sha=${GITHUB_SHA:0:8} $(date -u +%FT%TZ)"
+            echo "features=${FEATURE_FLAG:-none} gate_mode=$GATE_MODE"
+            cat /tmp/rustc.txt 2>/dev/null
+            echo
+            echo "## error 块（每个带 12 行上下文）"
+            grep -n -A12 '^error' /tmp/check.txt 2>/dev/null | head -300
+            echo
+            echo "## error 行汇总"
+            grep -nE '^error' /tmp/check.txt 2>/dev/null | head -40
+            echo
+            echo "## check 尾部 80"
+            tail -80 /tmp/check.txt 2>/dev/null
+            echo
+            echo "## build 尾部 80"
+            tail -80 /tmp/build.txt 2>/dev/null
+            echo
+            echo "## 同名定义体检"
+            cat /tmp/dup.txt 2>/dev/null
+            echo
+            echo "## 链"
+            tail -30 /tmp/chain-apply.txt 2>/dev/null
+            echo
+            echo "## 42"
+            tail -20 /tmp/patch42.txt 2>/dev/null
+            echo
+            echo "## 门禁"
+            tail -25 /tmp/gates.txt 2>/dev/null
+            echo
+            echo "## 43"
+            tail -20 /tmp/patch43.txt 2>/dev/null
+            echo
+            echo "## 44"
+            tail -20 /tmp/patch44.txt 2>/dev/null
+          } > "$OUT"
+          ls -l "$OUT"
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git add -A unified/.logs
+          git commit -m "ci: 失败自诊 ${GITHUB_SHA:0:8}" || echo "nothing to commit"
+          git push origin HEAD:refs/heads/main
