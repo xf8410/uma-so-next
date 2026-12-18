@@ -1,21 +1,65 @@
 # CI 最近一次失败日志
 
-- run: 48054994778
-- sha: 44185ab5c7b253365eee729f2ceeafb3ce74fae1
+- run: 50249838967
+- sha: da880eca98d87ae7e5a2eebe75cff07d989889b1
 
 ## 大小
 ```
 ```
 ## cargo error
 ```
+160:error[E0599]: no variant, associated function, or constant named `ChooseFusion` found for enum `Action` in the current scope
+161-   --> src/matsuri_bridge.rs:341:43
+162-    |
+163-341 |         Action::AssignAdvice(_) | Action::ChooseFusion(_) => TAG_ADVICE,
+164-    |                                           ^^^^^^^^^^^^ variant, associated function, or constant not found in `Action`
+165-
+166-warning: value assigned to `visibility` is never read
+167-   --> src/k_batch.rs:770:13
+168-    |
+169-770 |             visibility = "post_choice_pre_ui";
+170-    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this value is reassigned later and never used
+--
+394:error: could not compile `hachimi_ura` (lib) due to 1 previous error; 31 warnings emitted
 ```
 ## cargo 尾部
 ```
+
+warning: value assigned to `all_events_count` is never read
+     --> src/lib.rs:28387:37
+      |
+28387 |       let mut all_events_count: i32 = 0;
+      |                                       ^ this value is reassigned later and never used
+...
+28426 | /             all_events_count = conn
+28427 | |                 .query_row("SELECT COUNT(*) FROM single_mode_story_data", [], |r| {
+28428 | |                     r.get(0)
+28429 | |                 })
+28430 | |                 .unwrap_or(0);
+      | |_____________________________- `all_events_count` is overwritten here before the previous value is read
+
+warning: unused variable: `ds_class`
+     --> src/lib.rs:28916:9
+      |
+28916 |     let ds_class = get_class_from_object(ds_obj);
+      |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_ds_class`
+
+warning: unused variable: `is_literal`
+     --> src/lib.rs:29940:13
+      |
+29940 |         let is_literal = match field_get_flags {
+      |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_is_literal`
+
+For more information about this error, try `rustc --explain E0599`.
+warning: `hachimi_ura` (lib) generated 31 warnings
+warning: hachimi_ura@3.32.0: SO embedded AI: umaai-matsuri=2ea4fecea772ca3f439fab07231ca7130baad5c3 umaai-next=2f34bbf46f89731404d7a78b5be5b154608b1ac3
+error: could not compile `hachimi_ura` (lib) due to 1 previous error; 31 warnings emitted
 ```
 ## patch 尾部
 ```
+  mt_fix_person_dist(frame): 2
 ci_patch23: all anchors ok
-patched src/matsuri_bridge.rs: 35851 -> 37260 bytes
+patched src/matsuri_bridge.rs: 36199 -> 37608 bytes
   need_init blocks: 1
   init-ok blocks: 1
 patched src/lib.rs: 1259484 -> 1260075 bytes
@@ -38,7 +82,6 @@ ci_patch35: OK  lib.rs 1263707 -> 1264618 字符（/health 加 refactor 观测�
 ci_patch36: OK  lib.rs 1264618 -> 1265036 字符，auth_capture.rs 14441 -> 14479 字符
 ci_turn_journal: 应用完成
 ci_patch41: ['mod k_batch(+5)', 'dispatch branch']
-anchor not found: route chain head
 ```
 ## verify 尾部
 ```
