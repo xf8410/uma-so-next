@@ -210,39 +210,30 @@ jobs:
           cargo check --color never --target aarch64-linux-android $FEATURE_FLAG 2>&1 | tee /tmp/check.txt | tail -40
 
       # ---------------------------------------------------------------- festa
-      - name: 拉取 3.28.16 合并线源码
+      - name: 读取 3.28.16 合并线本地快照
         if: env.FESTA == 'true'
-        continue-on-error: true
         run: |
-          curl -fsSL --retry 3 \
-            https://raw.githubusercontent.com/xf8410/uma-festa-so-build/main/hachimi_ura_plugin/src/lib.rs \
-            -o /tmp/festa_lib.rs 2>&1 | tee /tmp/festa.txt
-          ls -l /tmp/festa_lib.rs | tee -a /tmp/festa.txt
+          set -euo pipefail
+          # 上游 uma-festa-so-build 是私有库，匿名 curl 必定 404；改用仓库内已跟踪的同源快照，
+          # 并让后续移植/编译步骤严格失败，避免 festa 未生效却仍绿。
+          test -s vendor/lib_3.28.16_reshooks.rs
+          cp vendor/lib_3.28.16_reshooks.rs /tmp/festa_lib.rs
+          ls -l /tmp/festa_lib.rs | tee /tmp/festa.txt
 
       - name: festa 移植（item 级 + 依赖闭包）
         if: env.FESTA == 'true'
-        continue-on-error: true
         run: |
-          set -o pipefail
+          set -euo pipefail
           python3 unified/port_festa.py --src /tmp/festa_lib.rs --apply 2>&1 | tee -a /tmp/festa.txt
 
       - name: festa 移植后 check
         if: env.FESTA == 'true'
-        continue-on-error: true
         run: |
+          set -o pipefail
           cd hachimi_ura_plugin
-          cargo check --color never --target aarch64-linux-android $FEATURE_FLAG > /tmp/check-festa.txt 2>&1 || true
-          tail -40 /tmp/check-festa.txt
+          cargo check --color never --target aarch64-linux-android $FEATURE_FLAG 2>&1 | tee /tmp/check-festa.txt | tail -40
 
       # ---------------------------------------------------------------- 门禁
-      - name: 产物端点数校验（wf_* 必须在）
-        run: |
-          set -e
-          SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
-          ls -l "$SO" || true
-          for k in "__wf_arm" "__wf_report"; do
-            if grep -aq -- "$k" "$SO"; then echo "OK $k"; else echo "::warning::产物缺少 $k（不阻断）"; fi
-          done
 
       - name: 不闪退门禁（12 道）
         id: gates
@@ -284,6 +275,16 @@ jobs:
           for f in gates.txt chain-apply.txt patch42.txt patch43.txt patch44.txt patch45.txt patch46.txt orphans.txt dup.txt; do cp "/tmp/$f" dist/ 2>/dev/null || true; done
           cp /tmp/gates.json dist/GATES.json 2>/dev/null || true
           cp unified/.festa/report.md dist/FESTA_REPORT.md 2>/dev/null || true
+
+      - name: 产物端点数校验（wf_* 必须在）
+        run: |
+          set -e
+          SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
+          ls -l "$SO"
+          for k in "__wf_arm" "__wf_report"; do
+            grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 $k"; exit 1; }
+            echo "OK $k"
+          done
 
       - name: MANIFEST
         run: |

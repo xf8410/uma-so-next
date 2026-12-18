@@ -300,6 +300,7 @@ pub const TAG_CLINIC: i32 = 3004;
 pub const TAG_ADVICE: i32 = 4000;
 
 /// matsuri 动作 → 稳定标记
+#[allow(unreachable_patterns)]
 pub fn action_tag(action: &Action) -> i32 {
     match action {
         Action::Train(i) => TAG_TRAIN_BASE + i32::from(*i),
@@ -309,7 +310,9 @@ pub fn action_tag(action: &Action) -> i32 {
         Action::NormalOuting => TAG_NORMAL_OUTING,
         Action::FriendOuting => TAG_FRIEND_OUTING,
         Action::Clinic => TAG_CLINIC,
-        Action::AssignAdvice(_) | Action::ChooseFusion(_) => TAG_ADVICE,
+        Action::AssignAdvice(_) => TAG_ADVICE,
+        // 兼容锁定的旧版 matsuri（尚无 ChooseFusion）与上游 main 新增的融合动作
+        _ => TAG_ADVICE,
     }
 }
 
