@@ -1,0 +1,253 @@
+# build-unified-so 失败自诊 sha=7337c843 2026-12-18T07:52:01Z
+features=--features matsuri gate_mode=strict
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: x86_64-unknown-linux-gnu
+release: 1.97.1
+LLVM version: 22.1.6
+
+## error 块（每个带 12 行上下文）
+
+## error 行汇总
+
+## check 尾部 80
+      |
+29646 |         let trampoline = interceptor_get_trampoline(failure_rate_hook as *const () as usize);
+      |                                                                       ++++++++++++
+
+warning: direct cast of function item into an integer
+     --> src/lib.rs:29694:27
+      |
+29694 |         failure_rate_hook as usize,
+      |                           ^^^^^^^^
+      |
+help: first cast to a pointer `as *const ()`
+      |
+29694 |         failure_rate_hook as *const () as usize,
+      |                           ++++++++++++
+
+warning: creating a mutable reference to mutable static
+     --> src/lib.rs:29695:9
+      |
+29695 |         &mut ORIG_FAILURE_RATE_PROLOGUE,
+      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable reference to mutable static
+      |
+      = note: mutable references to mutable statics are dangerous; it's undefined behavior if any other pointer to the static is used or if any other reference is created for the static while the mutable reference lives
+      = note: for more information, see <https://doc.rust-lang.org/edition-guide/rust-2024/static-mut-references.html>
+help: use `&raw mut` instead to create a raw pointer
+      |
+29695 |         &raw mut ORIG_FAILURE_RATE_PROLOGUE,
+      |          +++
+
+warning: direct cast of function item into an integer
+     --> src/lib.rs:29729:28
+      |
+29729 |         exec_training_hook as usize,
+      |                            ^^^^^^^^
+      |
+help: first cast to a pointer `as *const ()`
+      |
+29729 |         exec_training_hook as *const () as usize,
+      |                            ++++++++++++
+
+warning: creating a mutable reference to mutable static
+     --> src/lib.rs:29730:9
+      |
+29730 |         &mut ORIG_EXEC_TRAINING_PROLOGUE,
+      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable reference to mutable static
+      |
+      = note: mutable references to mutable statics are dangerous; it's undefined behavior if any other pointer to the static is used or if any other reference is created for the static while the mutable reference lives
+      = note: for more information, see <https://doc.rust-lang.org/edition-guide/rust-2024/static-mut-references.html>
+help: use `&raw mut` instead to create a raw pointer
+      |
+29730 |         &raw mut ORIG_EXEC_TRAINING_PROLOGUE,
+      |          +++
+
+warning: direct cast of function item into an integer
+  --> src/watch_fault.rs:56:39
+   |
+56 |             sa.sa_sigaction = handler as usize;
+   |                                       ^^^^^^^^
+   |
+help: first cast to a pointer `as *const ()`
+   |
+56 |             sa.sa_sigaction = handler as *const () as usize;
+   |                                       ++++++++++++
+
+warning: `sys_siglongjmp` redeclares `siglongjmp` with a different signature
+    --> src/lib.rs:1605:5
+     |
+1605 |     #[link_name = "siglongjmp"]
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this signature doesn't match the previous declaration
+     |
+    ::: src/signal_guard.rs:27:5
+     |
+  27 |     #[link_name = "siglongjmp"]
+     |     --------------------------- `siglongjmp` previously declared here
+     |
+     = note: expected `unsafe extern "C" fn(*mut u8, i32) -> !`
+                found `unsafe extern "C" fn(*const u8, i32) -> !`
+     = note: `#[warn(clashing_extern_declarations)]` on by default
+
+warning: `hachimi_ura` (lib) generated 231 warnings (run `cargo fix --lib -p hachimi_ura` to apply 102 suggestions)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 27.23s
+
+## build 尾部 80
+29729 |         exec_training_hook as *const () as usize,
+      |                            ++++++++++++
+
+warning: creating a mutable reference to mutable static
+     --> src/lib.rs:29730:9
+      |
+29730 |         &mut ORIG_EXEC_TRAINING_PROLOGUE,
+      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable reference to mutable static
+      |
+      = note: mutable references to mutable statics are dangerous; it's undefined behavior if any other pointer to the static is used or if any other reference is created for the static while the mutable reference lives
+      = note: for more information, see <https://doc.rust-lang.org/edition-guide/rust-2024/static-mut-references.html>
+help: use `&raw mut` instead to create a raw pointer
+      |
+29730 |         &raw mut ORIG_EXEC_TRAINING_PROLOGUE,
+      |          +++
+
+warning: creating a mutable reference to mutable static
+     --> src/lib.rs:33413:38
+      |
+33413 |     let jmp = unsafe { sys_sigsetjmp(SIGSEGV_JMP_BUF.as_mut_ptr(), 1) };
+      |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable reference to mutable static
+      |
+      = note: mutable references to mutable statics are dangerous; it's undefined behavior if any other pointer to the static is used or if any other reference is created for the static while the mutable reference lives
+      = note: for more information, see <https://doc.rust-lang.org/edition-guide/rust-2024/static-mut-references.html>
+
+warning: creating a mutable reference to mutable static
+     --> src/lib.rs:33431:38
+      |
+33431 |     let jmp = unsafe { sys_sigsetjmp(SIGSEGV_JMP_BUF.as_mut_ptr(), 1) };
+      |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable reference to mutable static
+      |
+      = note: mutable references to mutable statics are dangerous; it's undefined behavior if any other pointer to the static is used or if any other reference is created for the static while the mutable reference lives
+      = note: for more information, see <https://doc.rust-lang.org/edition-guide/rust-2024/static-mut-references.html>
+
+warning: creating a mutable reference to mutable static
+     --> src/lib.rs:33451:38
+      |
+33451 |     let jmp = unsafe { sys_sigsetjmp(SIGSEGV_JMP_BUF.as_mut_ptr(), 1) };
+      |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable reference to mutable static
+      |
+      = note: mutable references to mutable statics are dangerous; it's undefined behavior if any other pointer to the static is used or if any other reference is created for the static while the mutable reference lives
+      = note: for more information, see <https://doc.rust-lang.org/edition-guide/rust-2024/static-mut-references.html>
+
+warning: creating a mutable reference to mutable static
+     --> src/lib.rs:33580:36
+      |
+33580 |     let jmp_result = sys_sigsetjmp(SIGSEGV_JMP_BUF.as_mut_ptr(), 1);
+      |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable reference to mutable static
+      |
+      = note: mutable references to mutable statics are dangerous; it's undefined behavior if any other pointer to the static is used or if any other reference is created for the static while the mutable reference lives
+      = note: for more information, see <https://doc.rust-lang.org/edition-guide/rust-2024/static-mut-references.html>
+
+warning: direct cast of function item into an integer
+  --> src/watch_fault.rs:56:39
+   |
+56 |             sa.sa_sigaction = handler as usize;
+   |                                       ^^^^^^^^
+   |
+help: first cast to a pointer `as *const ()`
+   |
+56 |             sa.sa_sigaction = handler as *const () as usize;
+   |                                       ++++++++++++
+
+warning: `sys_siglongjmp` redeclares `siglongjmp` with a different signature
+    --> src/lib.rs:1605:5
+     |
+1605 |     #[link_name = "siglongjmp"]
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this signature doesn't match the previous declaration
+     |
+    ::: src/signal_guard.rs:27:5
+     |
+  27 |     #[link_name = "siglongjmp"]
+     |     --------------------------- `siglongjmp` previously declared here
+     |
+     = note: expected `unsafe extern "C" fn(*mut u8, i32) -> !`
+                found `unsafe extern "C" fn(*const u8, i32) -> !`
+     = note: `#[warn(clashing_extern_declarations)]` on by default
+
+warning: `hachimi_ura` (lib) generated 235 warnings (run `cargo fix --lib -p hachimi_ura` to apply 102 suggestions)
+    Finished `release` profile [optimized] target(s) in 2m 20s
+
+## 同名定义体检
+顶格定义共 482 个（fn/struct/enum/union），按名字去重后 482 个
+没有顶层同名定义 —— E0428/E0119 的重复定义风险为 0
+
+## 链
+        | ci_patch32: 已应用，跳过
+        | ci_patch33: 已应用，跳过
+        | ci_patch35: 已应用，跳过
+        | ci_patch36: 已应用，跳过
+        | ci_turn_journal: 已应用（检测到 JournalRow），跳过
+[  0.3s] ci_patch37.py      rc=0
+        | ::warning::ci_patch37: src/lib.rs:10973: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11021: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11051: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:29300: no immediately paired status statement; skipped
+        | ::warning::ci_patch37: src/lib.rs:29335: no immediately paired status statement; skipped
+[  0.1s] ci_patch39.py      rc=0
+        | ::warning::ci_patch39: worker closure matches=1
+        | ::warning::ci_patch39: worker loop matches=1
+        | ::warning::ci_patch39: idle branch matches=0
+        | ::warning::ci_patch39: mt_recompute [three arguments] matches=1
+        | ::warning::ci_patch39: identity gate [whole source] matches=1
+[  0.0s] ci_patch40.py      rc=0
+        |  27|                     d.chosen,
+        |  28|                     d.kind,
+        |  29|                     d.note.clone(),
+        |  30|                     d.action_desc.clone(),
+        | ===== END status_json =====
+[  0.0s] ci_patch41.py      rc=0
+        | ci_patch41: ['mod k_batch(+5)', 'dispatch branch']
+[  0.0s] ci_patch42.py      rc=0
+        | ci_patch42: handle_http 解析 full_uri 后 dispatch
+自检：11 条锚点全部命中
+
+总装完成：lib.rs 1292732 字节
+
+## 42
+  mod: 已挂上 mod unified_log;
+  install: 已插入函数开头
+  chain: 已插入函数末尾
+  heartbeat: 已插入 worker loop（502 个字符）
+patched src/lib.rs: 1270429 -> 1271257 bytes
+
+## 门禁
+GATE  LEVEL CHECK                          DETAIL
+--------------------------------------------------------------------------------------------------------------
+G1    PASS  release panic 策略               panic = "unwind"
+G2    PASS  不得主动 abort                     无 process::abort
+G3    PASS  SIGSEGV 兜底冷却                   COOLDOWN=600s
+G4    PASS  信号劫持范围                         未注册 SIGABRT/SIGFPE（代码里出现 0 次，均为说明性文本）
+G5    WARN  hook 走 hook_guard!             47 个 extern hook 仍是「裸调用」写法，宏 0 处；目前靠 panic hook + 统一日志兜底，建议按 hook 逐个迁移
+G6    PASS  worker 活跃门                     MT_LAST_HIT 存在，空闲期 worker 不碰游戏内存
+G6b   PASS  worker 线程名                     具名线程存在
+G7    PASS  Character 类校验                  52 处 klass 名校验，挡住已释放/复用对象
+G8    WARN  端点重复注册                         出现 >2 次：/api/ai/observe×3, /api/ai/status×3, /api/ai/toggle×3, /api/auth/clear×3, /api/auth/handshake×4, /api/auth/headers×4, /api/auth/status×4, /api/auth/targets×4, /api/auth/toggle×3, /api/event/choices×4
+G9    PASS  signal_guard 接入                3 处调用
+G10   INFO  panic 型宏用量                     panic!=0 unreachable!=0 todo=0 unwrap=108
+G11   INFO  Data::init 位置                  引用 1 处（要求：不得在渲染线程解析 7.3MB）
+G12   PASS  统一日志接入                         mod=True install=True chain=True heartbeat=True 文件=True
+--------------------------------------------------------------------------------------------------------------
+PASS=9 WARN=2 FAIL=0
+::warning::no_crash_gates: G5 hook 走 hook_guard! —— 47 个 extern hook 仍是「裸调用」写法，宏 0 处；目前靠 panic hook + 统一日志兜底，建议按 hook 逐个迁移
+::warning::no_crash_gates: G8 端点重复注册 —— 出现 >2 次：/api/ai/observe×3, /api/ai/status×3, /api/ai/toggle×3, /api/auth/clear×3, /api/auth/handshake×4, /api/auth/headers×4, /api/auth/status×4, /api/auth/targets×4, /api/auth/toggle×3, /api/event/choices×4
+
+## 43
+/home/runner/work/uma-so-next/uma-so-next/unified/ci_patch43.py:28: SyntaxWarning: "\|" is an invalid escape sequence. Such sequences will not work in the future. Did you mean "\\|"? A raw string is also an option.
+  | 3 | `    } else if path == "/" \|\| path == "/health" {` | 前面插 `/debug/unified` 分支 |
+  BUILD_ID: 已插入
+  端点分支: 已插入 /debug/unified
+  启动白名单: 已加 /debug/unified
+  端点总表: 已加 /debug/unified
+patched src/lib.rs: 1271257 -> 1272178 bytes
+
+## 44
+已应用
