@@ -309,7 +309,7 @@ pub fn action_tag(action: &Action) -> i32 {
         Action::NormalOuting => TAG_NORMAL_OUTING,
         Action::FriendOuting => TAG_FRIEND_OUTING,
         Action::Clinic => TAG_CLINIC,
-        Action::AssignAdvice(_) => TAG_ADVICE,
+        Action::AssignAdvice(_) | Action::ChooseFusion(_) => TAG_ADVICE,
     }
 }
 
@@ -380,6 +380,8 @@ struct Bridge {
     last_elapsed_ms: u64,
     last_error: String,
     uma_remapped_from: Option<i32>,
+    /// 本局首帧官方口径期望分（按 epoch 隔离，供 status_json.initial_expected）
+    initial_expected_epoch: Option<(u64, f64)>,
     last: Option<TurnDecision>,
 }
 
@@ -451,7 +453,9 @@ fn ensure_data() -> Result<(), String> {
         return Ok(());
     }
     let res = ensure_assets().and_then(|()| {
-        engine_init_data(DATA_ROOT).map_err(|e| format!("Data::init: {e}"))
+        engine_init_data(DATA_ROOT)
+            .map(|_| ())
+            .map_err(|e| format!("Data::init: {e}"))
     });
     *guard = Some(res.clone());
     res
@@ -464,8 +468,8 @@ fn build_config(
     seed: u64,
     rt_cfg: &SearchRuntimeCfg,
 ) -> Result<umaai::Config, String> {
-    let mut cfg: umaai::Config =
-        toml::from_str(AI_CFG).map_err(|e| format!("parse ai_config: {e}"))?;
+    let mut cfg = umaai::Config::parse(AI_CFG, None)
+        .map_err(|e| format!("parse ai_config: {e:#}"))?;
     if uma > 0 {
         cfg.sim.uma = uma;
     }
@@ -555,6 +559,7 @@ pub fn init(uma: u32, cards: &[u32], seed: u64) -> Result<(), String> {
         last_elapsed_ms: 0,
         last_error: String::new(),
         uma_remapped_from: None,
+        initial_expected_epoch: None,
         last: None,
     });
     Ok(())
@@ -825,24 +830,17 @@ pub fn decide(frame_json: &str) -> Result<TurnDecision, String> {
         -1
     };
 
-    let luck_snap = out
-        .record
-        .as_ref()
-        .and_then(|r| r.luck.as_ref())
-        .map(|l| l.snapshot);
+    // 上游已把逐回合运气迁到 `OnlineTurnOutput.luck_p90`（零漂移 TD 残差），
+    // `DecisionRecord.luck` 字段已移除；这里直接读新快照。
+    let luck_snap = out.luck_p90.as_ref();
     let display_score = out
         .summary
         .as_ref()
         .map(|s| s.expected_score)
         .filter(|v| v.is_finite());
-    let expected_score = luck_snap
-        .map(|s| s.current_terminal_baseline)
-        .filter(|v| v.is_finite())
-        .or_else(|| {
-            display_score.map(|disp| {
-                disp - f64::from(MAX_TURN - out.turn) * f64::from(bridge.luck_turn_bonus)
-            })
-        });
+    let expected_score = display_score.map(|disp| {
+        disp - f64::from(MAX_TURN - out.turn) * f64::from(bridge.luck_turn_bonus)
+    });
     let expected_rank = out
         .summary
         .as_ref()
@@ -853,14 +851,21 @@ pub fn decide(frame_json: &str) -> Result<TurnDecision, String> {
         .as_ref()
         .map(|s| s.baseline_stdev)
         .filter(|v| v.is_finite() && *v > 0.0);
-    let initial_expected = luck_snap
-        .map(|s| s.initial_terminal_baseline)
-        .filter(|v| v.is_finite());
+    // 新快照不再携带首帧基线，改由桥按 epoch 自行记住本局首个官方口径期望分。
+    if !matches!(
+        &bridge.initial_expected_epoch,
+        Some((epoch, _)) if *epoch == out.epoch
+    ) {
+        bridge.initial_expected_epoch = expected_score.map(|v| (out.epoch, v));
+    }
+    let initial_expected = bridge
+        .initial_expected_epoch
+        .and_then(|(epoch, v)| (epoch == out.epoch && v.is_finite()).then_some(v));
     let turn_luck = luck_snap
-        .and_then(|s| s.last_turn_delta)
+        .and_then(|s| s.delta_luck)
         .filter(|v| v.is_finite());
     let total_luck = luck_snap
-        .map(|s| s.total_luck_score)
+        .map(|s| s.total_luck)
         .filter(|v| v.is_finite());
 
     let decision = TurnDecision {
