@@ -90,7 +90,7 @@ jobs:
                    ci_patch11.py ci_patch12.py ci_patch13.py ci_patch14.py ci_patch15.py \
                    ci_patch16.py ci_patch17.py ci_patch18.py ci_patch19.py ci_patch20.py \
                    ci_patch21.py ci_patch23.py ci_patch24.py ci_patch25.py \
-                   ci_patch41.py; do
+                   ci_patch41.py ci_patch42.py; do
             echo "--- $p"
             python3 "$p" 2>&1 | tee -a /tmp/patch.log
             test "${PIPESTATUS[0]}" -eq 0 || { echo "::error::patch failed: $p"; exit 1; }
@@ -193,9 +193,10 @@ jobs:
         run: |
           set -e
           SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
-          ls -l "$SO" || true
-          for k in "__wf_arm" "__wf_report"; do
-            if grep -aq -- "$k" "$SO"; then echo "OK $k"; else echo "::warning::产物缺少 $k（不阻断）"; fi
+          ls -l "$SO"
+          for k in "/debug/wf_arm" "/debug/wf_report"; do
+            grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 $k"; exit 1; }
+            echo "OK $k"
           done
           echo "wf_* 端点已在产物中"
 
