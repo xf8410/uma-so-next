@@ -1,0 +1,214 @@
+# build-unified-so 失败自诊 sha=d396ba8a 2026-12-18T07:08:23Z
+features=--features matsuri gate_mode=strict
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: x86_64-unknown-linux-gnu
+release: 1.97.1
+LLVM version: 22.1.6
+
+## error 块（每个带 12 行上下文）
+323:error[E0308]: mismatched types
+324-   --> src/matsuri_bridge.rs:485:19
+325-    |
+326-485 |     *guard = Some(res.clone());
+327-    |              ---- ^^^^^^^^^^^ expected `Result<(), String>`, found `Result<&Data, String>`
+328-    |              |
+329-    |              arguments to this enum variant are incorrect
+330-    |
+331-    = note: expected enum `Result<(), _>`
+332-               found enum `Result<&umaai_core::data::Data, _>`
+333-help: the type constructed contains `Result<&umaai_core::data::Data, std::string::String>` due to the type of the argument passed
+334-   --> src/matsuri_bridge.rs:485:14
+335-    |
+--
+343:error[E0308]: mismatched types
+344-   --> src/matsuri_bridge.rs:486:5
+345-    |
+346-475 | fn ensure_data() -> Result<(), String> {
+347-    |                     ------------------ expected `Result<(), std::string::String>` because of return type
+348-...
+349-486 |     res
+350-    |     ^^^ expected `Result<(), String>`, found `Result<&Data, String>`
+351-    |
+352-    = note: expected enum `Result<(), _>`
+353-               found enum `Result<&umaai_core::data::Data, _>`
+354-
+355:error[E0609]: no field `luck` on type `&DecisionRecord`
+356-   --> src/matsuri_bridge.rs:865:25
+357-    |
+358-865 |         .and_then(|r| r.luck.as_ref())
+359-    |                         ^^^^ unknown field
+360-    |
+361-    = note: available fields are: `kind`, `action_index`, `action_desc`, `candidates`, `extra`
+362-
+363-warning: value assigned to `visibility` is never read
+364-   --> src/k_batch.rs:770:13
+365-    |
+366-770 |             visibility = "post_choice_pre_ui";
+367-    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this value is reassigned later and never used
+--
+394:error[E0004]: non-exhaustive patterns: `&Action::ChooseFusion(_)` not covered
+395-   --> src/matsuri_bridge.rs:333:11
+396-    |
+397-333 |     match action {
+398-    |           ^^^^^^ pattern `&Action::ChooseFusion(_)` not covered
+399-    |
+400-note: `Action` defined here
+401-   --> /home/runner/work/uma-so-next/uma-so-next/vendor/matsuri/crates/matsuri-core/src/game/action.rs:13:1
+402-    |
+403- 13 | pub enum Action {
+404-    | ^^^^^^^^^^^^^^^
+405-...
+406- 36 |     ChooseFusion(FusionPlan),
+--
+613:error: could not compile `hachimi_ura` (lib) due to 4 previous errors; 31 warnings emitted
+
+## error 行汇总
+323:error[E0308]: mismatched types
+343:error[E0308]: mismatched types
+355:error[E0609]: no field `luck` on type `&DecisionRecord`
+394:error[E0004]: non-exhaustive patterns: `&Action::ChooseFusion(_)` not covered
+613:error: could not compile `hachimi_ura` (lib) due to 4 previous errors; 31 warnings emitted
+
+## check 尾部 80
+      |                     ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+     --> src/lib.rs:19446:37
+      |
+19213 |     unsafe {
+      |     ------ because it's nested under this `unsafe` block
+...
+19446 |                 let changed = f(ui, unsafe { GUI_PORT_BUF.as_mut_ptr() as *mut c_char }, 8);
+      |                                     ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+     --> src/lib.rs:19448:21
+      |
+19213 |     unsafe {
+      |     ------ because it's nested under this `unsafe` block
+...
+19448 |                     unsafe {
+      |                     ^^^^^^ unnecessary `unsafe` block
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:20130:9
+      |
+20130 |     let mut dream_overflow = false;
+      |         ----^^^^^^^^^^^^^^
+      |         |
+      |         help: remove this `mut`
+
+warning: value assigned to `min_level` is never read
+     --> src/lib.rs:20306:9
+      |
+20306 |         min_level = 0;
+      |         ^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:22830:20
+      |
+22830 |                 Ok(mut stmt) => stmt.column_names().iter().map(|s| s.to_string()).collect(),
+      |                    ----^^^^
+      |                    |
+      |                    help: remove this `mut`
+
+warning: unused variable: `total`
+     --> src/lib.rs:25186:9
+      |
+25186 |     let total = all.len();
+      |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_total`
+
+warning: value assigned to `all_events_count` is never read
+     --> src/lib.rs:28772:37
+      |
+28772 |       let mut all_events_count: i32 = 0;
+      |                                       ^ this value is reassigned later and never used
+...
+28811 | /             all_events_count = conn
+28812 | |                 .query_row("SELECT COUNT(*) FROM single_mode_story_data", [], |r| {
+28813 | |                     r.get(0)
+28814 | |                 })
+28815 | |                 .unwrap_or(0);
+      | |_____________________________- `all_events_count` is overwritten here before the previous value is read
+
+warning: unused variable: `ds_class`
+     --> src/lib.rs:29301:9
+      |
+29301 |     let ds_class = get_class_from_object(ds_obj);
+      |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_ds_class`
+
+warning: unused variable: `is_literal`
+     --> src/lib.rs:30325:13
+      |
+30325 |         let is_literal = match field_get_flags {
+      |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_is_literal`
+
+Some errors have detailed explanations: E0004, E0308, E0609.
+For more information about an error, try `rustc --explain E0004`.
+warning: `hachimi_ura` (lib) generated 31 warnings
+warning: hachimi_ura@3.32.0: SO embedded AI: umaai-matsuri=ad31a4622bd1cbdcdcfaff2e1aca1fe9950632ca umaai-next=717e333ac88737fa84c1b6ef0376affc1a4ef5e9
+error: could not compile `hachimi_ura` (lib) due to 4 previous errors; 31 warnings emitted
+
+## build 尾部 80
+
+## 同名定义体检
+顶格定义共 482 个（fn/struct/enum/union），按名字去重后 482 个
+没有顶层同名定义 —— E0428/E0119 的重复定义风险为 0
+
+## 链
+        | ci_patch32: 已应用，跳过
+        | ci_patch33: 已应用，跳过
+        | ci_patch35: 已应用，跳过
+        | ci_patch36: 已应用，跳过
+        | ci_turn_journal: 已应用（检测到 JournalRow），跳过
+[  0.2s] ci_patch37.py      rc=0
+        | ::warning::ci_patch37: src/lib.rs:10973: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11021: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11051: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:29300: no immediately paired status statement; skipped
+        | ::warning::ci_patch37: src/lib.rs:29335: no immediately paired status statement; skipped
+[  0.1s] ci_patch39.py      rc=0
+        | ::warning::ci_patch39: worker closure matches=1
+        | ::warning::ci_patch39: worker loop matches=1
+        | ::warning::ci_patch39: idle branch matches=0
+        | ::warning::ci_patch39: mt_recompute [three arguments] matches=1
+        | ::warning::ci_patch39: identity gate [whole source] matches=1
+[  0.0s] ci_patch40.py      rc=0
+        |  27|                     d.chosen,
+        |  28|                     d.kind,
+        |  29|                     d.note.clone(),
+        |  30|                     d.action_desc.clone(),
+        | ===== END status_json =====
+[  0.0s] ci_patch41.py      rc=0
+        | ci_patch41: ['mod k_batch(+5)', 'dispatch branch']
+[  0.0s] ci_patch42.py      rc=0
+        | ci_patch42: handle_http 解析 full_uri 后 dispatch
+自检：11 条锚点全部命中
+
+总装完成：lib.rs 1292732 字节
+
+## 42
+  mod: 已挂上 mod unified_log;
+  install: 已插入函数开头
+  chain: 已插入函数末尾
+  heartbeat: 已插入 worker loop（502 个字符）
+patched src/lib.rs: 1270429 -> 1271257 bytes
+
+## 门禁
+
+## 43
+/home/runner/work/uma-so-next/uma-so-next/unified/ci_patch43.py:28: SyntaxWarning: "\|" is an invalid escape sequence. Such sequences will not work in the future. Did you mean "\\|"? A raw string is also an option.
+  | 3 | `    } else if path == "/" \|\| path == "/health" {` | 前面插 `/debug/unified` 分支 |
+  BUILD_ID: 已插入
+  端点分支: 已插入 /debug/unified
+  启动白名单: 已加 /debug/unified
+  端点总表: 已加 /debug/unified
+patched src/lib.rs: 1271257 -> 1272178 bytes
+
+## 44
+已应用
