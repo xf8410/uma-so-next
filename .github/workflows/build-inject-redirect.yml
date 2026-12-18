@@ -1,0 +1,256 @@
+name: build-inject-redirect
+on:
+  workflow_dispatch:
+    inputs:
+      with_matsuri:
+        description: "编译 matsuri 决策栈"
+        required: false
+        default: "true"
+  push:
+    branches:
+      - feat/url-redirect
+    paths:
+      - "hachimi_ura_plugin/**"
+      - ".github/workflows/build-inject-redirect.yml"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # 上游 AI 引擎版本，全流程唯一来源：vendor 拉取 + gamedata 校验都用这两个值。
+      # 升 AI = 只改这里，然后 dispatch 一次。
+      MATSURI_REV: 2ea4fecea772ca3f439fab07231ca7130baad5c3   # umaai-matsuri v0.3.0
+      UMAI_NEXT_REV: 2f34bbf46f89731404d7a78b5be5b154608b1ac3  # 对应 umaai_next 子模块
+    steps:
+      - uses: actions/checkout@v4
+      - name: version gate
+        run: python3 tools/version.py check
+      - name: rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: ndk env
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "CC_aarch64_linux_android=$BIN/aarch64-linux-android24-clang"
+            echo "AR_aarch64_linux_android=$BIN/llvm-ar"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android24-clang"
+          } >> "$GITHUB_ENV"
+      - name: vendor matsuri + engine
+        run: |
+          set -e
+          fetch_pin() {
+            url="$1"; dst="$2"; rev="$3"
+            rm -rf "$dst"
+            git init -q "$dst"
+            git -C "$dst" remote add origin "$url"
+            git -C "$dst" fetch -q --depth 1 origin "$rev"
+            git -C "$dst" checkout -q FETCH_HEAD
+            git -C "$dst" log -1 --format="pinned %h %s"
+          }
+          fetch_pin https://github.com/umaai-project/umaai-matsuri.git vendor/matsuri "$MATSURI_REV"
+          fetch_pin https://github.com/umaai-project/umaai-next.git vendor/matsuri/umaai_next "$UMAI_NEXT_REV"
+          echo "--- 内嵌资产指纹（对不上就说明 vendor 没换成锁定的那版）---"
+          sha256sum vendor/matsuri/data/matsuri_config.toml vendor/matsuri/data/ai_config.toml
+          echo "min_race_aptitude 行数: $(grep -c min_race_aptitude vendor/matsuri/data/matsuri_config.toml)"
+          echo "turf_short 行数: $(grep -c turf_short vendor/matsuri/data/ai_config.toml)"
+          ls vendor/matsuri/umaai_next/crates; echo "---"; ls vendor/matsuri/crates; echo "---"; ls -la vendor/matsuri/data
+      - name: vendor gamedata
+        run: |
+          set -e
+          rm -rf vendor/gamedata
+          mkdir -p vendor/gamedata
+          for f in constants.json umaDB.json cardDB.json events.json text_data_dict.json manifest.json; do
+            if [ -s "vendor/matsuri/data/$f" ]; then
+              cp -v "vendor/matsuri/data/$f" "vendor/gamedata/$f"
+            elif [ -s "vendor/matsuri/umaai_next/gamedata/$f" ]; then
+              cp -v "vendor/matsuri/umaai_next/gamedata/$f" "vendor/gamedata/$f"
+            else
+              echo "missing gamedata/$f"; exit 1
+            fi
+          done
+          for f in scenario_matsuri.json matsuri_config.toml ai_config.toml distilled.toml; do
+            test -s "vendor/matsuri/data/$f" || { echo "missing matsuri/data/$f"; exit 1; }
+          done
+          python3 hachimi_ura_plugin/patch_gamedata.py
+          for uid in 100903 102903 107501 110802; do
+            grep -q "\"$uid\"" vendor/gamedata/umaDB.json || { echo "::error::missing uma $uid in umaDB.json"; exit 1; }
+          done
+      - name: patch engine workspace overrides
+        run: |
+          set -e
+          grep -rn "default-features = false" vendor/matsuri/umaai_next/crates/*/Cargo.toml || true
+          sed -i -E "s/(=[[:space:]]*\{ *workspace *= *true *), *default-features *= *false/\1/" vendor/matsuri/umaai_next/crates/*/Cargo.toml
+      - name: patch lib.rs
+        working-directory: hachimi_ura_plugin
+        run: |
+          rm -f /tmp/patch.log
+          for p in ci_patch.py ci_patch2.py ci_patch3.py ci_patch4.py ci_patch5.py \
+                   ci_patch6.py ci_patch7.py ci_patch8.py ci_patch9.py ci_patch10.py \
+                   ci_patch11.py ci_patch12.py ci_patch13.py ci_patch14.py ci_patch15.py \
+                   ci_patch16.py ci_patch17.py ci_patch18.py ci_patch19.py ci_patch20.py \
+                   ci_patch21.py ci_patch23.py ci_patch24.py ci_patch25.py \
+                   ci_patch41.py ci_patch49_inject_redirect.py; do
+            echo "--- $p"
+            python3 "$p" 2>&1 | tee -a /tmp/patch.log
+            test "${PIPESTATUS[0]}" -eq 0 || { echo "::error::patch failed: $p"; exit 1; }
+          done
+          echo "--- 锚点落地检查 ---"
+          for k in "mod k_batch" "k_batch::dispatch" "mod matsuri_bridge" "fn build_matsuri_frame" "fn dump_omakase_tables" \
+                   "fn get_base_weight_hook" "fn install_selector_hooks" \
+                   "fn wb_override_lookup" "fn find_method_entry" \
+                   "fn mt_recompute" "fn mt_weight_for_arg" "fn mt_read_identity" \
+                   "fn mt_deck_raw_json" "fn mt_start_worker" "matsuri-worker" \
+                   "dataset_missing" "MT_LAST_HIT" "chara_class_mismatch" \
+                   "fn read_inline_obscured_int_array" "fn ensure_il2cpp_thread_attached" \
+                   "SIGSEGV_RECOVERY_TID" "PUSH_READ_ENABLED" "OLD_SIGSEGV_ACT" \
+                   "read_inline_obscured_int_array(chara_effect_ids_arr)" "playing_state" \
+                   "has_act_cand" "festa_dataset_live" "fn mt_peek_turn_fast" \
+                   "MT_STALE_SKIPS" "MT_SYNC_WAITS" "fn read_obscured_bool_at" \
+                   "AtomicI32; 15" "TAG_FRIEND_OUTING" \
+                   "best_is_non_train" "raceHistory" "advice_pending" \
+                   "festa_attach_advice_hook_handler" "festa_fusion_advice_hook_handler" \
+                   "story_try_choice_hook_handler" "build_live_story_json" \
+                   "find_method_entry_exact" "fn mt_offsets" "fn infer_blue_sparks" \
+                   "fn unhalve_over_1200" "fn mt_peek_turn_state_fast" \
+                   "fn get_filter_data_list_hook" "fn is_usable_training_hook" \
+                   "MT_BEST_WEIGHT" "MT_SUPPRESS_WEIGHT" \
+                   "fn mt_read_omakase_preference_skills" "fn mt_read_chara_skill_state" \
+                   "fn mt_collect_partners" "fn mt_fix_person_dist" "MT_CFG_DIGEST" \
+                   "fn mt_extract_live_event_choice_skills" "fn mt_event_skill_diag_json" \
+                   "/api/ai/eventskill" "mod resp_inject" "mod url_redirect" \
+                   "resp_inject::maybe_override" "url_redirect::maybe_rewrite" \
+                   "ci_patch49 dispatch" "ci_patch49 init"; do
+            c=$(grep -c "$k" src/lib.rs)
+            echo "  $k: $c"
+            test "$c" -ge 1 || { echo "::error::missing $k"; exit 1; }
+          done
+          echo "--- bridge 侧判据 ---"
+          for k in "fn remap_uma_id" "fn handle_frame_with_uma_fallback" "uma_remapped_from" \
+                   "pub fn cfg_source" "cfg_file_digest" \
+                   "pub fn config_digest" "MATSURI_CFG_OVERRIDE"; do
+            c=$(grep -c "$k" src/matsuri_bridge.rs)
+            echo "  bridge $k: $c"
+            test "$c" -ge 1 || { echo "::error::missing bridge $k"; exit 1; }
+          done
+      - name: build
+        working-directory: hachimi_ura_plugin
+        run: |
+          set +e
+          FEAT=""
+          if [ "${{ inputs.with_matsuri }}" != "false" ]; then FEAT="--features matsuri"; fi
+          cargo build --release --color never --target aarch64-linux-android $FEAT > /tmp/build.log 2>&1
+          RC=$?
+          echo "cargo exit=$RC log_lines=$(wc -l < /tmp/build.log)"
+          if [ $RC -ne 0 ]; then
+            grep -nE -A 10 "^error" /tmp/build.log | head -80
+            exit 1
+          fi
+          SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
+          ls -la "$SO"; sha256sum "$SO"
+          echo "so_size=$(stat -c%s "$SO")" | tee /tmp/size.txt
+      - name: verify
+        working-directory: hachimi_ura_plugin
+        run: |
+          exec > >(tee /tmp/verify.log) 2>&1
+          set -e
+          SO=target/aarch64-linux-android/release/libhachimi_ura.so
+          SIZE=$(stat -c%s "$SO")
+          echo "so_size=$SIZE" | tee /tmp/size.txt
+          VER=$(python3 ../tools/version.py get)
+          grep -aq "$VER" "$SO" || { echo "::error::so 内没有清单版本 $VER"; exit 1; }
+          echo "ok: version $VER embedded"
+          for k in api/ai/status api/ai/init api/ai/frame api/ai/decide api/ai/hooks \
+                   api/ai/weights api/ai/tables api/ai/weightcalls api/ai/override \
+                   api/ai/entry api/ai/matsuri api/ai/deck api/ai/deckraw \
+                   api/ai/offsets api/ai/eventskill api/ai/toggle api/ai/observe \
+                   debug/findclass api/push/read matsuri_data crash_sig.log; do
+            grep -aq "$k" "$SO" || { echo "::error::缺端点 $k"; exit 1; }
+            echo "ok: $k"
+          done
+          for k in handle_frame 候选动作为空 帧解析失败 守门 matsuri-worker \
+                   dataset_missing chara_class_mismatch sigsegv_recovered_in_worker \
+                   il2cpp_thread_attach Android/data/jp.co.cygames.umamusume/files/uma_so/matsuri_data \
+                   30323 107501 100903 102903 110802 festa_dataset_live stale_skips matsuri-rayon \
+                   "partner_dist #" "cfg_source" \
+                   get_filter_data_list is_usable_training blue_sparks stale_recomputes \
+                   "uma_remap:" "umaDB.json/" pref_tier2; do
+            grep -aq "$k" "$SO" || { echo "::error::决策链/门禁被裁: $k"; exit 1; }
+            echo "ok: $k"
+          done
+          for k in omakase_command_null dict_null no_mdm_singleton weight_override.txt \
+                   find_method_entry trampoline_miss; do
+            grep -aq "$k" "$SO" || { echo "::error::权重层被裁: $k"; exit 1; }
+            echo "ok: $k"
+          done
+          if [ "${{ inputs.with_matsuri }}" != "false" ] && [ "$SIZE" -lt 9000000 ]; then
+            echo "::error::so 只有 $SIZE 字节"; exit 1
+          fi
+          # 引擎指纹：0.3.0 的 matsuri_config 有 min_race_aptitude，旧版没有。
+          # 这条断言防的是"vendor 没换成功但构建照常绿"。
+          grep -aq "min_race_aptitude" "$SO" || { echo "::error::so 里没有 0.3.0 引擎配置（vendor 未生效？）"; exit 1; }
+          echo "ok: engine config 0.3.0 embedded"
+          for k in resp_inject url_redirect "api/redirect/status" "api/redirect/config" "api/inject/seed" "api/redirect/toggle"; do
+            grep -aq "$k" "$SO" || { echo "::error::ci_patch49 产物缺 $k"; exit 1; }
+            echo "ok: $k"
+          done
+          echo "verify passed: $SIZE bytes"
+      - name: upload so artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libhachimi_ura-urlredirect
+          path: hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
+          if-no-files-found: error
+      - name: dump error to repo
+        if: failure()
+        run: |
+          set +e
+          {
+            echo "# CI 最近一次失败日志"
+            echo; echo "- run: ${{ github.run_id }}"; echo "- sha: ${{ github.sha }}"; echo
+            echo '## 大小'; echo '```'; cat /tmp/size.txt 2>/dev/null; echo '```'
+            echo '## cargo error'; echo '```'
+            grep -nE -A 10 "^error" /tmp/build.log 2>/dev/null | head -80
+            echo '```'
+            echo '## cargo 尾部'; echo '```'; tail -30 /tmp/build.log 2>/dev/null; echo '```'
+            echo '## patch 尾部'; echo '```'; tail -25 /tmp/patch.log 2>/dev/null; echo '```'
+            echo '## verify 尾部'; echo '```'; tail -40 /tmp/verify.log 2>/dev/null; echo '```'
+          } > docs/CI_LAST_ERROR.md
+          git config user.name "ci-bot"; git config user.email "ci@local"
+          git add docs/CI_LAST_ERROR.md
+          git commit -m "ci: 记录失败日志 ${GITHUB_SHA:0:8}" || true
+          git push || true
+      - name: 上传源码快照（供离线核对）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: src-snapshot
+          path: |
+            hachimi_ura_plugin/src/lib.rs
+            hachimi_ura_plugin/src/class_full.rs
+            hachimi_ura_plugin/src/watch_fault.rs
+          if-no-files-found: warn
+
+      - name: publish
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          cd hachimi_ura_plugin
+          VER="$(python3 ../tools/version.py get)"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "${GITHUB_REF_NAME}" ]; then
+            test "v${VER}" = "${GITHUB_REF_NAME}" || { echo "::error::tag ${GITHUB_REF_NAME} 与版本 ${VER} 不一致"; exit 1; }
+          fi
+          TAG="builds-urlredirect"
+          OUT="libhachimi_ura-${VER}-urlredirect-${GITHUB_SHA:0:8}.so"
+          cp target/aarch64-linux-android/release/libhachimi_ura.so "/tmp/$OUT"
+          cd /tmp
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "SO $TAG" --notes "auto"
+          gh release upload "$TAG" "/tmp/$OUT" -R "$GITHUB_REPOSITORY" --clobber
+          sha256sum "/tmp/$OUT"

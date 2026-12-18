@@ -35,6 +35,8 @@ on:
         required: false
         default: "strict"
   push:
+    branches-ignore:
+      - feat/url-redirect   # 该分支走 build-inject-redirect.yml
     paths:
       - "unified/*.py"
       - "unified/*.md"
