@@ -118,7 +118,7 @@ jobs:
                    "fn mt_read_omakase_preference_skills" "fn mt_read_chara_skill_state" \
                    "fn mt_collect_partners" "fn mt_fix_person_dist" "MT_CFG_DIGEST" \
                    "fn mt_extract_live_event_choice_skills" "fn mt_event_skill_diag_json" \
-                   "/api/ai/eventskill"; do
+                   "/api/ai/eventskill" "mod watch_fault" "watch_fault::dispatch"; do
             c=$(grep -c "$k" src/lib.rs)
             echo "  $k: $c"
             test "$c" -ge 1 || { echo "::error::missing $k"; exit 1; }
@@ -189,16 +189,16 @@ jobs:
           SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
           ls -la "$SO"; sha256sum "$SO"
           echo "so_size=$(stat -c%s "$SO")" | tee /tmp/size.txt
-      - name: 产物端点数校验（wf_* 必须在）
+      - name: 产物 watch_fault 链入校验
         run: |
           set -e
           SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
           ls -l "$SO"
-          for k in "/debug/wf_arm" "/debug/wf_report"; do
-            grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 $k"; exit 1; }
+          for k in "URA_WATCH_FAULT_MARKER" "ura_watch_fault_v1"; do
+            grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 watch_fault 哨兵 $k"; exit 1; }
             echo "OK $k"
           done
-          echo "wf_* 端点已在产物中"
+          echo "watch_fault 模块已在产物中"
 
       - name: 产物观测（.so 字符串与符号，全量日志）
         run: |

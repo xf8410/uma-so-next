@@ -276,13 +276,13 @@ jobs:
           cp /tmp/gates.json dist/GATES.json 2>/dev/null || true
           cp unified/.festa/report.md dist/FESTA_REPORT.md 2>/dev/null || true
 
-      - name: 产物端点数校验（wf_* 必须在）
+      - name: 产物 watch_fault 链入校验
         run: |
           set -e
           SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
           ls -l "$SO"
-          for k in "/debug/wf_arm" "/debug/wf_report"; do
-            grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 $k"; exit 1; }
+          for k in "URA_WATCH_FAULT_MARKER" "ura_watch_fault_v1"; do
+            grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 watch_fault 哨兵 $k"; exit 1; }
             echo "OK $k"
           done
 

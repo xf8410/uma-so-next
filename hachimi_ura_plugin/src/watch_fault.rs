@@ -15,6 +15,11 @@ static HITS: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 static ARMED: AtomicBool = AtomicBool::new(false);
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 
+/// 编译产物哨兵：CI 在 .so 中检查该导出符号/内容，确认 watch_fault 模块真被链入
+/// （`/debug/wf_*` 字面量可能被 LLVM 常量折叠成 memcmp 立即数，不能用字符串 grep）。
+#[no_mangle]
+pub static URA_WATCH_FAULT_MARKER: [u8; 18] = *b"ura_watch_fault_v1";
+
 extern "C" fn handler(_sig: i32, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
     unsafe {
         if info.is_null() || ctx.is_null() {
