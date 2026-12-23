@@ -1,0 +1,928 @@
+// race_capture.rs — 小黑板赛道存储探针（722 接线版）
+//
+// 状态: 已接线（ci_patch43 单点注入），CI 编译验证；未真机验证，别用主号冒烟。
+// 方案见 docs/RACE-CAPTURE-PROBE.md（源: PROBE-WIRING.md 2026-12-23）。
+//
+// 设计纪律:
+//   * 采集默认关; 配置文件不存在/解析失败 = 关; 18765 只查状态/临时关, 不远程开。
+//   * C1 主捕获: 挂既有 DecompressResponse trampoline 的观察者回调,
+//     不新增同址 hook; 先透传原函数, 观察者只读拷贝, 失败只计数。
+//     既有 sniff 读取截断 64KiB, 故观察者按 IL2CPP 数组布局自读全量
+//     (len@+24, data@+32, 与 read_il2cpp_byte_array 同布局), 分块 <=64KiB。
+//     仅含 race_scenario 键的响应体入队, 其余只计数, 避免全量拷贝。
+//   * C2 对照: RaceSimulateData.Deserialize 入口只记长度+哈希, 不拷贝内容。
+//     签名静态/实例未实证: handler 三参透传, 对 arg0/arg1 双候选做
+//     maps 可读 + 数组头校验 (bounds==0, len 合理), 命中哪个打哪个,
+//     冒烟日志即可反推签名。仅配置开启时才安装此 hook。
+//   * 游戏线程零 IO: 长度校验 -> 分块拷贝 -> 入队; 解析/脱敏/落盘在工作线程。
+//     例外: C2 校验读 /proc/self/maps (每场一次, 仅开启时)。
+//   * fail-closed: so 哈希门禁不过/DecompressResponse 未 hook/脱敏失败/
+//     超限/异常内容 -> 不采集。C2 hook 失败只降级对照, 不阻断 C1。
+//   * 落盘 Download/uma_so/races/ (用户离线发 Muse 入库 xf8410/uma-race-data);
+//     跳过中继, 不持任何 token/口令, 不做出站网络请求, 不新增端口。
+//   * 日志永不打比赛内容: 只打长度 + SHA-256 前 16 hex + 顶层键名。
+
+use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::offsets_722::{CLIENT_VERSION_CODE, CLIENT_VERSION_NAME, EXPECTED_SO_SHA256};
+
+/// 编译产物哨兵: CI 在 .so 中检查, 确认 race_capture 真被链入 (防补丁链假账)。
+#[no_mangle]
+pub static URA_RACE_CAPTURE_MARKER: [u8; 19] = *b"ura_race_capture_v1";
+
+// ------------------------------------------------------------------ 常量
+pub const CHUNK_BYTES: usize = 64 * 1024; // 单块拷贝/写入上限 64KiB
+pub const MAX_SECTION_BYTES: usize = 12 << 20; // 单段上限 12MiB
+pub const MAX_TOTAL_BYTES: usize = 16 << 20; // 单场 txt 上限 16MiB
+pub const MAX_QUEUE_ITEMS: usize = 64;
+pub const MAX_QUEUE_BYTES: usize = 32 << 20;
+pub const BREAKER_FAIL_THRESHOLD: usize = 5; // 连续失败达此数自动禁用
+
+pub const SDCARD_ROOT: &str = "/sdcard";
+pub const CONFIG_REL_PATH: &str = "Download/uma_so/race_capture.json";
+pub const RACES_REL_DIR: &str = "Download/uma_so/races";
+pub const MANIFEST_NAME: &str = "manifest.jsonl";
+const RACE_KEY: &[u8] = b"race_scenario";
+
+// ------------------------------------------------------------------ 日志/哈希
+/// 插件现有日志面: Download/uma_so/log/ura.log (crate::flog)。
+/// 约束: 调用方只传长度/哈希/键名/计数, 绝不传比赛内容。
+fn log_line(msg: &str) {
+    crate::flog("race_capture", msg);
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    let digest = Sha256::digest(data);
+    let mut s = String::with_capacity(64);
+    for b in digest.iter() {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+fn sha256_prefix(data: &[u8]) -> String {
+    sha256_hex(data).chars().take(16).collect()
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+// ------------------------------------------------------------------ 配置
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Probe,   // 只打长度+哈希+键名, 不落盘内容
+    Capture, // 生成三段 txt 落盘 races/
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub enabled: bool,
+    pub mode: Mode,
+    pub max_files: usize,
+    pub max_total_bytes: u64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        // 默认关; 配置缺失/损坏一律落到这里。
+        Config { enabled: false, mode: Mode::Probe, max_files: 200, max_total_bytes: 512 << 20 }
+    }
+}
+
+/// 极简字段提取: 只认 enabled/mode/max_files/max_total_bytes,
+/// 任一字段形态异常 -> 整体回退默认关 (fail-closed)。
+pub fn parse_config(text: &str) -> Config {
+    let mut cfg = Config::default();
+    let grab_bool = |key: &str| -> Option<bool> {
+        let pat = format!("\"{key}\"");
+        let i = text.find(&pat)? + pat.len();
+        let rest = text[i..].trim_start().strip_prefix(':')?.trim_start();
+        if rest.starts_with("true") { Some(true) }
+        else if rest.starts_with("false") { Some(false) }
+        else { None }
+    };
+    let grab_u64 = |key: &str| -> Option<u64> {
+        let pat = format!("\"{key}\"");
+        let i = text.find(&pat)? + pat.len();
+        let rest = text[i..].trim_start().strip_prefix(':')?.trim_start();
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse().ok()
+    };
+    match grab_bool("enabled") {
+        Some(v) => cfg.enabled = v,
+        None => return Config::default(),
+    }
+    if text.contains("\"capture\"") {
+        cfg.mode = Mode::Capture;
+    } else if text.contains("\"probe\"") {
+        cfg.mode = Mode::Probe;
+    } else if cfg.enabled {
+        return Config::default(); // 开了却没写明 mode -> 关
+    }
+    if let Some(v) = grab_u64("max_files") {
+        cfg.max_files = (v as usize).clamp(1, 10_000);
+    }
+    if let Some(v) = grab_u64("max_total_bytes") {
+        cfg.max_total_bytes = v.clamp(1 << 20, 4 << 30);
+    }
+    cfg
+}
+
+pub fn load_config(sdcard_root: &Path) -> Config {
+    match fs::read_to_string(sdcard_root.join(CONFIG_REL_PATH)) {
+        Ok(text) => parse_config(&text),
+        Err(_) => Config::default(),
+    }
+}
+
+// ------------------------------------------------------------------ 全局状态
+pub struct State {
+    pub config: Config,
+    pub gate_ok: AtomicBool,          // so 哈希 + C1 hook 门禁
+    pub hash_ok: AtomicBool,
+    pub c1_hooked: AtomicBool,
+    pub c2_hooked: AtomicBool,
+    pub gate_detail: Mutex<String>,
+    pub runtime_disabled: AtomicBool, // 18765 临时关 / 熔断
+    pub consec_failures: AtomicUsize,
+    pub c1_hits: AtomicU64,      // 观察到的全部响应
+    pub c1_race_hits: AtomicU64, // 含 race_scenario 且入队
+    pub c2_hits: AtomicU64,
+    pub dropped: AtomicU64,
+    pub written: AtomicU64,
+}
+
+impl State {
+    pub fn new(config: Config) -> Self {
+        State {
+            config,
+            gate_ok: AtomicBool::new(false),
+            hash_ok: AtomicBool::new(false),
+            c1_hooked: AtomicBool::new(false),
+            c2_hooked: AtomicBool::new(false),
+            gate_detail: Mutex::new("pending".to_string()),
+            runtime_disabled: AtomicBool::new(false),
+            consec_failures: AtomicUsize::new(0),
+            c1_hits: AtomicU64::new(0),
+            c1_race_hits: AtomicU64::new(0),
+            c2_hits: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            written: AtomicU64::new(0),
+        }
+    }
+    pub fn active(&self) -> bool {
+        self.config.enabled
+            && self.gate_ok.load(Ordering::Relaxed)
+            && !self.runtime_disabled.load(Ordering::Relaxed)
+    }
+    fn refresh_gate(&self) {
+        let ok = self.hash_ok.load(Ordering::Relaxed) && self.c1_hooked.load(Ordering::Relaxed);
+        self.gate_ok.store(ok, Ordering::Relaxed);
+    }
+    /// 记一次失败; 连续达阈值自动禁用 (熔断), 重启/改配置才恢复。
+    pub fn note_failure(&self, what: &str) {
+        let n = self.consec_failures.fetch_add(1, Ordering::Relaxed) + 1;
+        self.dropped.fetch_add(1, Ordering::Relaxed);
+        log_line(&format!("failure {what} consec={n}"));
+        if n >= BREAKER_FAIL_THRESHOLD {
+            self.runtime_disabled.store(true, Ordering::Relaxed);
+            log_line("circuit open: capture auto-disabled");
+        }
+    }
+    pub fn note_success(&self) {
+        self.consec_failures.store(0, Ordering::Relaxed);
+    }
+    pub fn disable_runtime(&self) {
+        self.runtime_disabled.store(true, Ordering::Relaxed);
+        log_line("disabled via 18765");
+    }
+    pub fn status_json(&self, queue_depth: usize, races_files: usize) -> String {
+        let detail = self.gate_detail.lock().map(|g| g.clone()).unwrap_or_default();
+        format!(
+            "{{\"enabled\":{},\"mode\":\"{}\",\"active\":{},\"gate_ok\":{},\"hash_ok\":{},\
+             \"c1_hooked\":{},\"c2_hooked\":{},\"gate_detail\":\"{}\",\"runtime_disabled\":{},\
+             \"c1_hits\":{},\"c1_race_hits\":{},\"c2_hits\":{},\"dropped\":{},\"written\":{},\
+             \"queue_depth\":{},\"races_files\":{},\"client\":\"{}/{}\"}}",
+            self.config.enabled,
+            if self.config.mode == Mode::Capture { "capture" } else { "probe" },
+            self.active(),
+            self.gate_ok.load(Ordering::Relaxed),
+            self.hash_ok.load(Ordering::Relaxed),
+            self.c1_hooked.load(Ordering::Relaxed),
+            self.c2_hooked.load(Ordering::Relaxed),
+            detail.replace('\\', "\\\\").replace('"', "\\\""),
+            self.runtime_disabled.load(Ordering::Relaxed),
+            self.c1_hits.load(Ordering::Relaxed),
+            self.c1_race_hits.load(Ordering::Relaxed),
+            self.c2_hits.load(Ordering::Relaxed),
+            self.dropped.load(Ordering::Relaxed),
+            self.written.load(Ordering::Relaxed),
+            queue_depth,
+            races_files,
+            CLIENT_VERSION_CODE,
+            CLIENT_VERSION_NAME,
+        )
+    }
+}
+
+static STATE: OnceLock<State> = OnceLock::new();
+static QUEUE: OnceLock<Queue> = OnceLock::new();
+static WORKER_RUNNING: AtomicBool = AtomicBool::new(true);
+
+fn queue() -> &'static Queue {
+    QUEUE.get_or_init(Queue::new)
+}
+
+/// 幂等初始化: 读配置; 仅开启时起工作线程 + 门禁线程 (哈希 libil2cpp.so)。
+/// 调用点: install_api_sniff_hooks 尾部 / 18765 dispatch。观察者不触发初始化,
+/// 未初始化时直接 no-op, 游戏线程零 IO。
+pub fn init_once() -> &'static State {
+    STATE.get_or_init(|| {
+        let cfg = load_config(Path::new(SDCARD_ROOT));
+        log_line(&format!(
+            "init enabled={} mode={:?} client={}/{} (default off; gate pending)",
+            cfg.enabled, cfg.mode, CLIENT_VERSION_CODE, CLIENT_VERSION_NAME
+        ));
+        let state = State::new(cfg);
+        if state.config.enabled {
+            let _ = queue();
+            std::thread::spawn(|| {
+                if let Some(s) = STATE.get() {
+                    worker_loop(s, queue(), Path::new(SDCARD_ROOT), &WORKER_RUNNING);
+                }
+            });
+            std::thread::spawn(|| {
+                if let Some(s) = STATE.get() {
+                    run_hash_gate(s);
+                }
+            });
+        }
+        state
+    })
+}
+
+pub fn enabled_config() -> bool {
+    init_once().config.enabled
+}
+
+pub fn c2_hooked() -> bool {
+    STATE.get().map(|s| s.c2_hooked.load(Ordering::Relaxed)).unwrap_or(false)
+}
+
+pub fn note_c1_hooked(hooked: bool) {
+    let s = init_once();
+    s.c1_hooked.store(hooked, Ordering::Relaxed);
+    s.refresh_gate();
+}
+
+pub fn note_c2_hooked(addr: usize) {
+    let s = init_once();
+    s.c2_hooked.store(true, Ordering::Relaxed);
+    log_line(&format!("c2 Deserialize hooked at 0x{:x}", addr));
+}
+
+// ------------------------------------------------------------------ 门禁
+/// 门禁线程: /proc/self/maps 找 libil2cpp.so 路径并算 SHA-256。
+/// 路径若是 apk 内映射 (非 .so 文件) 则哈希不可验 -> fail-closed 禁用,
+/// gate_detail 留痕供冒烟回报。版本升级 (723+) 哈希不符自动失效。
+fn run_hash_gate(state: &State) {
+    let detail = match hash_libil2cpp() {
+        Some((path, hex)) if hex == EXPECTED_SO_SHA256 => {
+            state.hash_ok.store(true, Ordering::Relaxed);
+            format!("hash ok {path}")
+        }
+        Some((path, hex)) => format!("hash MISMATCH {path} sha256={}", &hex[..16.min(hex.len())]),
+        None => "libil2cpp.so not found in maps or unreadable".to_string(),
+    };
+    if let Ok(mut g) = state.gate_detail.lock() {
+        *g = detail.clone();
+    }
+    state.refresh_gate();
+    log_line(&format!(
+        "gate {} client={}/{} detail={}",
+        if state.gate_ok.load(Ordering::Relaxed) { "ok" } else { "FAIL (capture disabled)" },
+        CLIENT_VERSION_CODE, CLIENT_VERSION_NAME, detail
+    ));
+}
+
+fn hash_libil2cpp() -> Option<(String, String)> {
+    let maps = fs::read_to_string("/proc/self/maps").ok()?;
+    let mut seen: Vec<String> = Vec::new();
+    for line in maps.lines() {
+        if !line.contains("libil2cpp.so") {
+            continue;
+        }
+        // maps 行尾为路径 (可能含空格, 取第一个 '/' 起)
+        let Some(idx) = line.find('/') else { continue };
+        let path = line[idx..].trim().trim_end_matches(" (deleted)").to_string();
+        if seen.contains(&path) {
+            continue;
+        }
+        seen.push(path.clone());
+        if !path.ends_with(".so") {
+            continue; // apk 内映射, 文件哈希不可验
+        }
+        if let Ok(mut f) = fs::File::open(&path) {
+            let mut hasher = Sha256::new();
+            let mut buf = [0u8; CHUNK_BYTES];
+            loop {
+                match f.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => hasher.update(&buf[..n]),
+                    Err(_) => return None,
+                }
+            }
+            let digest = hasher.finalize();
+            let mut hex = String::with_capacity(64);
+            for b in digest.iter() {
+                hex.push_str(&format!("{:02x}", b));
+            }
+            return Some((path, hex));
+        }
+    }
+    None
+}
+
+// ------------------------------------------------------------------ 队列
+pub struct Job {
+    pub body: Vec<u8>, // C1 解压后响应体拷贝 (已过长度校验, 含 race_scenario)
+    pub captured_at_ms: i64,
+}
+
+pub struct Queue {
+    inner: Mutex<(VecDeque<Job>, usize)>, // (队列, 排队字节数)
+    cond: Condvar,
+}
+
+impl Queue {
+    pub fn new() -> Self {
+        Queue { inner: Mutex::new((VecDeque::new(), 0)), cond: Condvar::new() }
+    }
+    /// 游戏线程调用: 只入队, 满则丢弃返回 false, 绝不阻塞等待。
+    pub fn try_push(&self, job: Job) -> bool {
+        let mut g = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
+        if g.0.len() >= MAX_QUEUE_ITEMS || g.1 + job.body.len() > MAX_QUEUE_BYTES {
+            return false;
+        }
+        g.1 += job.body.len();
+        g.0.push_back(job);
+        self.cond.notify_one();
+        true
+    }
+    pub fn depth(&self) -> usize {
+        self.inner.lock().map(|g| g.0.len()).unwrap_or(0)
+    }
+    pub fn pop_timeout(&self, dur: Duration) -> Option<Job> {
+        let g = self.inner.lock().ok()?;
+        let (mut g, _) = self.cond.wait_timeout(g, dur).ok()?;
+        let job = g.0.pop_front()?;
+        g.1 = g.1.saturating_sub(job.body.len());
+        Some(job)
+    }
+}
+
+// ------------------------------------------------------------------ hook 观察者
+thread_local! {
+    static IN_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// C1 观察者: 既有 DecompressResponse trampoline 在原函数返回后调用,
+/// ptr = 解压后 byte[] 返回值。先透传、后观察; 任何失败只计数。
+/// 数组布局与 read_il2cpp_byte_array 一致: len(u64)@+24, data@+32。
+/// 与 sniff 读取的区别: 不截断 64KiB, 上限 12MiB, 分块拷贝。
+pub fn on_decompress_response_ptr(ptr: usize) {
+    let Some(state) = STATE.get() else { return };
+    if !state.active() || ptr == 0 {
+        return;
+    }
+    IN_HOOK.with(|flag| {
+        if flag.get() {
+            return;
+        }
+        flag.set(true);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            let len = std::ptr::read::<u64>((ptr as *const u8).add(24) as *const u64) as usize;
+            state.c1_hits.fetch_add(1, Ordering::Relaxed);
+            if len == 0 || len > MAX_SECTION_BYTES {
+                state.dropped.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            let data = std::slice::from_raw_parts((ptr as *const u8).add(32), len);
+            if !contains_bytes(data, RACE_KEY) {
+                return; // 非比赛响应: 只计数不拷贝
+            }
+            let mut copy = Vec::with_capacity(len);
+            for chunk in data.chunks(CHUNK_BYTES) {
+                copy.extend_from_slice(chunk);
+            }
+            if queue().try_push(Job { body: copy, captured_at_ms: now_ms() }) {
+                state.c1_race_hits.fetch_add(1, Ordering::Relaxed);
+            } else {
+                state.note_failure("queue_full");
+            }
+        }));
+        if result.is_err() {
+            state.note_failure("c1_panic");
+        }
+        flag.set(false);
+    });
+}
+
+/// [start, start+len) 是否完整落在 /proc/self/maps 可读区间内。
+fn readable_range(start: usize, len: usize) -> bool {
+    let Some(end) = start.checked_add(len) else { return false };
+    let Ok(maps) = fs::read_to_string("/proc/self/maps") else { return false };
+    for line in maps.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(range) = parts.next() else { continue };
+        let Some(perms) = parts.next() else { continue };
+        if !perms.starts_with('r') {
+            continue;
+        }
+        let Some((a, b)) = range.split_once('-') else { continue };
+        let (Ok(lo), Ok(hi)) = (usize::from_str_radix(a, 16), usize::from_str_radix(b, 16))
+        else { continue };
+        if lo <= start && end <= hi {
+            return true;
+        }
+    }
+    false
+}
+
+/// C2 候选校验: ptr 是否像 IL2CPP byte[] (klass 非空对齐, bounds==0,
+/// 0<len<=12MiB, 数据区可读)。命中返回 (len, sha256 前 16 hex), 不拷贝内容。
+fn probe_byte_array(ptr: usize) -> Option<(usize, String)> {
+    if ptr == 0 || ptr % 8 != 0 || !readable_range(ptr, 32) {
+        return None;
+    }
+    let (klass, bounds, len) = unsafe {
+        (
+            std::ptr::read::<u64>(ptr as *const u64),
+            std::ptr::read::<u64>((ptr as *const u8).add(16) as *const u64),
+            std::ptr::read::<u64>((ptr as *const u8).add(24) as *const u64) as usize,
+        )
+    };
+    if klass == 0 || klass % 8 != 0 || bounds != 0 || len == 0 || len > MAX_SECTION_BYTES {
+        return None;
+    }
+    if !readable_range(ptr + 32, len) {
+        return None;
+    }
+    let mut hasher = Sha256::new();
+    let data = unsafe { std::slice::from_raw_parts((ptr as *const u8).add(32), len) };
+    for chunk in data.chunks(CHUNK_BYTES) {
+        hasher.update(chunk);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(16);
+    for b in digest.iter().take(8) {
+        hex.push_str(&format!("{:02x}", b));
+    }
+    Some((len, hex))
+}
+
+/// C2 对照 hook: RaceSimulateData.Deserialize(1)。
+/// 静态/实例未实证, 三参透传 (ARM64 多余参数被被调方忽略):
+///   实例: (this, byte[], MethodInfo*) / 静态: (byte[], MethodInfo*, -)
+/// 入口对 arg0/arg1 双候选校验, 只记长度+哈希+命中参数位, 不拷贝内容。
+pub extern "C" fn deserialize_hook_handler(a: usize, b: usize, c: usize) -> usize {
+    if let Some(state) = STATE.get() {
+        if state.active() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut hit = false;
+                for (idx, cand) in [(0usize, a), (1usize, b)] {
+                    if let Some((len, prefix)) = probe_byte_array(cand) {
+                        state.c2_hits.fetch_add(1, Ordering::Relaxed);
+                        log_line(&format!(
+                            "probe c2 hit arg{idx} len={len} sha256={prefix}"
+                        ));
+                        hit = true;
+                    }
+                }
+                if !hit {
+                    log_line("probe c2 hit but no byte[] candidate (arg0/arg1 rejected)");
+                }
+            }));
+        }
+    }
+    unsafe {
+        let trampoline = crate::interceptor_get_trampoline(deserialize_hook_handler as usize);
+        if trampoline == 0 {
+            return 0;
+        }
+        type FnType = unsafe extern "C" fn(usize, usize, usize) -> usize;
+        let original: FnType = std::mem::transmute(trampoline);
+        original(a, b, c)
+    }
+}
+
+// ------------------------------------------------------------------ 三段提取
+pub struct Capture {
+    pub race_scenario: String,
+    pub race_horse_data: String,
+    pub trained_characters: String,
+}
+
+fn sanitize_key(k: &str) -> String {
+    k.chars()
+        .take(64)
+        .map(|ch| if ch.is_control() { '?' } else { ch })
+        .collect()
+}
+
+/// 顶层键名清单 (probe 阶段对账用, 只打键名不打值)。
+/// 依次试 msgpack (rmpv) / JSON (serde_json) 顶层 map 键;
+/// 都失败回退候选串扫描 (仅示意, 不作字段对应结论)。
+pub fn top_level_keys(body: &[u8]) -> Vec<String> {
+    if let Ok(rmpv::Value::Map(pairs)) = rmpv::decode::read_value(&mut &body[..]) {
+        let keys: Vec<String> = pairs
+            .iter()
+            .filter_map(|(k, _)| match k {
+                rmpv::Value::String(s) => s.as_str().map(sanitize_key),
+                _ => None,
+            })
+            .take(64)
+            .collect();
+        if !keys.is_empty() {
+            return keys;
+        }
+    }
+    if let Ok(serde_json::Value::Object(map)) =
+        serde_json::from_slice::<serde_json::Value>(body)
+    {
+        return map.keys().take(64).map(|k| sanitize_key(k)).collect();
+    }
+    let text = String::from_utf8_lossy(body);
+    let mut keys = Vec::new();
+    for cand in ["race_scenario", "race_horse_data", "trained_character"] {
+        if text.contains(cand) {
+            keys.push(cand.to_string());
+        }
+    }
+    keys
+}
+
+/// 从响应体提取三段。字段对应关系须经 probe 阶段键名清单实物确认后填入;
+/// 未确认前返回 Err, capture 模式整场丢弃 (fail-closed, 不猜字段名)。
+/// TODO(probe): 键名对账后在此按 msgpack 路径取 race_scenario 及另两段原文。
+pub fn extract_capture(_body: &[u8]) -> Result<Capture, &'static str> {
+    Err("field_mapping_unconfirmed")
+}
+
+pub fn validate_section(s: &str) -> Result<(), &'static str> {
+    if s.is_empty() {
+        return Err("empty_section");
+    }
+    if s.len() > MAX_SECTION_BYTES {
+        return Err("section_too_large");
+    }
+    if s.bytes().any(|b| b == 0 || (b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t'))) {
+        return Err("bad_content");
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ 脱敏
+const REDACT_KEYS: &[&str] = &[
+    "viewer_id", "sid", "token", "password", "auth", "session", "secret",
+    "api_key", "access_token", "refresh_token", "uid",
+];
+
+/// 默认脱敏 (移植 race_store::default_redact 语义): 抹 key=value / "key":"value" /
+/// key: value 三形的值为 [REDACTED]。返回 Err -> 整场丢弃 (fail-closed)。
+/// 兜底非保证: 入库前 Muse 侧二次扫描。
+pub fn redact_section(content: &mut String) -> Result<(), &'static str> {
+    for key in REDACT_KEYS {
+        let mut search_from = 0usize;
+        loop {
+            // ascii 小写保字节长度, 索引与原文对齐
+            let lower = content.to_ascii_lowercase();
+            let Some(rel) = lower[search_from..].find(key) else { break };
+            let kstart = search_from + rel;
+            let after_key = kstart + key.len();
+            let rest = &content[after_key..];
+            let Some(sep_rel) = rest.find(['=', ':']) else { break };
+            if sep_rel > 4 {
+                search_from = after_key;
+                continue; // key 与分隔符太远, 多半不是键值对
+            }
+            let vstart = after_key + sep_rel + 1;
+            let vrest = &content[vstart..];
+            let lead = vrest.len() - vrest.trim_start_matches([' ', '"', '\'']).len();
+            let vstart = vstart + lead;
+            let vend = content[vstart..]
+                .find(['"', '\'', ',', ' ', '\n', '\r', '}', ']'])
+                .map(|i| vstart + i)
+                .unwrap_or(content.len());
+            if vend > vstart {
+                content.replace_range(vstart..vend, "[REDACTED]");
+                search_from = vstart + "[REDACTED]".len();
+            } else {
+                search_from = after_key;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn redact_capture(cap: &mut Capture) -> Result<(), &'static str> {
+    redact_section(&mut cap.race_scenario)?;
+    redact_section(&mut cap.race_horse_data)?;
+    redact_section(&mut cap.trained_characters)?;
+    Ok(())
+}
+
+// ------------------------------------------------------------------ 序列化/落盘
+/// RaceAnalyzer 三段 txt (段头各占一行, 段间空行, 末尾换行)。
+pub fn serialize_capture(cap: &Capture) -> Result<String, &'static str> {
+    validate_section(&cap.race_scenario)?;
+    validate_section(&cap.race_horse_data)?;
+    validate_section(&cap.trained_characters)?;
+    let txt = format!(
+        "Race Scenario:\n{}\n\nRace Horse Data Array\n{}\n\nTrained Characters:\n{}\n",
+        cap.race_scenario.trim(),
+        cap.race_horse_data.trim(),
+        cap.trained_characters.trim()
+    );
+    if txt.len() > MAX_TOTAL_BYTES {
+        return Err("total_too_large");
+    }
+    Ok(txt)
+}
+
+/// 文件名 "yy-MM-dd HH-mm-ss-fff race.txt"。
+/// TODO(probe): 现按 UTC 拆分; 与 race_store 本地时区约定对账后加偏移,
+/// manifest 的 captured_at_ms 为准。
+pub fn format_filename(wall_ms: i64) -> String {
+    let secs = wall_ms.div_euclid(1000);
+    let ms = wall_ms.rem_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let tod = secs.rem_euclid(86_400);
+    let (hh, mm, ss) = (tod / 3600, (tod % 3600) / 60, tod % 60);
+    // civil-from-days (Howard Hinnant 算法)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{:02}-{:02}-{:02} {:02}-{:02}-{:02}-{:03} race.txt", y % 100, m, d, hh, mm, ss, ms)
+}
+
+/// 原子落盘: tmp -> <=64KiB 分块写 -> fsync -> rename -> fsync 目录; 已存在不覆盖。
+pub fn write_atomic(dir: &Path, filename: &str, content: &str) -> Result<(), &'static str> {
+    fs::create_dir_all(dir).map_err(|_| "io_mkdir")?;
+    let target = dir.join(filename);
+    if target.exists() {
+        return Err("exists");
+    }
+    let tmp = dir.join(format!(".{filename}.tmp"));
+    let write_tmp = || -> Result<(), &'static str> {
+        let mut f = fs::File::create(&tmp).map_err(|_| "io_create")?;
+        for chunk in content.as_bytes().chunks(CHUNK_BYTES) {
+            f.write_all(chunk).map_err(|_| "io_write")?;
+        }
+        f.sync_all().map_err(|_| "io_fsync")?;
+        Ok(())
+    };
+    if let Err(e) = write_tmp() {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if target.exists() {
+        let _ = fs::remove_file(&tmp);
+        return Err("exists");
+    }
+    fs::rename(&tmp, &target).map_err(|_| "io_rename")?;
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+/// 配额检查: 文件数/总字节任一触顶 -> 停采 (不自动删旧文件)。
+pub fn quota_exceeded(dir: &Path, cfg: &Config) -> (bool, usize) {
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            if e.path().extension().is_some_and(|x| x == "txt") {
+                count += 1;
+                bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    (count >= cfg.max_files || bytes >= cfg.max_total_bytes, count)
+}
+
+fn append_manifest(dir: &Path, line: &str) {
+    // manifest 写失败不删已落盘 txt; 下次以目录扫描对账。
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(dir.join(MANIFEST_NAME)) {
+        let _ = writeln!(f, "{line}");
+        let _ = f.sync_all();
+    }
+}
+
+// ------------------------------------------------------------------ 工作线程
+pub fn worker_loop(state: &State, queue: &Queue, sdcard_root: &Path, running: &AtomicBool) {
+    let races_dir: PathBuf = sdcard_root.join(RACES_REL_DIR);
+    while running.load(Ordering::Relaxed) {
+        let Some(job) = queue.pop_timeout(Duration::from_millis(500)) else { continue };
+        if !state.active() {
+            continue; // 关采集后队列残留直接丢弃
+        }
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            match state.config.mode {
+                Mode::Probe => {
+                    // 冒烟版: 只打长度+哈希+键名, 不落盘任何内容。
+                    log_line(&format!(
+                        "probe c1 hit len={} sha256={} keys={:?}",
+                        job.body.len(),
+                        sha256_prefix(&job.body),
+                        top_level_keys(&job.body)
+                    ));
+                    state.note_success();
+                }
+                Mode::Capture => {
+                    let (over, _) = quota_exceeded(&races_dir, &state.config);
+                    if over {
+                        log_line("quota exceeded: capture stopped (files kept)");
+                        state.runtime_disabled.store(true, Ordering::Relaxed);
+                        return;
+                    }
+                    match process_capture(&job, &races_dir) {
+                        Ok(filename) => {
+                            state.written.fetch_add(1, Ordering::Relaxed);
+                            state.note_success();
+                            log_line(&format!("capture written file={filename}"));
+                        }
+                        Err(e) => state.note_failure(e),
+                    }
+                }
+            }
+        }));
+        if result.is_err() {
+            state.note_failure("worker_panic");
+        }
+    }
+}
+
+fn process_capture(job: &Job, races_dir: &Path) -> Result<String, &'static str> {
+    let mut cap = extract_capture(&job.body)?;
+    redact_capture(&mut cap)?; // fail-closed: 脱敏失败整场丢弃
+    let txt = serialize_capture(&cap)?;
+    let filename = format_filename(job.captured_at_ms);
+    write_atomic(races_dir, &filename, &txt)?;
+    append_manifest(
+        races_dir,
+        &format!(
+            "{{\"file\":\"{}\",\"sha256\":\"{}\",\"scenario_len\":{},\"horse_len\":{},\
+             \"trained_len\":{},\"source\":\"c1\",\"client\":\"{}/{}\",\"captured_at_ms\":{}}}",
+            filename,
+            sha256_hex(txt.as_bytes()),
+            cap.race_scenario.len(),
+            cap.race_horse_data.len(),
+            cap.trained_characters.len(),
+            CLIENT_VERSION_CODE,
+            CLIENT_VERSION_NAME,
+            job.captured_at_ms
+        ),
+    );
+    Ok(filename)
+}
+
+// ------------------------------------------------------------------ 18765 端点
+// 已登记 ENDPOINTS 表 (ci_patch43): GET /race-capture/status,
+// POST /race-capture/disable, GET /race-capture/manifest。
+// 不提供 enable: 开采集只能改本地配置文件。状态/清单无比赛内容。
+pub fn dispatch(path: &str, req: &str) -> Option<String> {
+    match path {
+        "/race-capture/status" => {
+            let state = init_once();
+            let races_dir = Path::new(SDCARD_ROOT).join(RACES_REL_DIR);
+            let (_, count) = quota_exceeded(&races_dir, &state.config);
+            Some(state.status_json(queue().depth(), count))
+        }
+        "/race-capture/disable" => {
+            if !req.starts_with("POST ") {
+                return Some("{\"ok\":false,\"error\":\"POST required\"}".to_string());
+            }
+            init_once().disable_runtime();
+            Some("{\"ok\":true,\"runtime_disabled\":true}".to_string())
+        }
+        "/race-capture/manifest" => {
+            let _ = init_once();
+            let manifest = Path::new(SDCARD_ROOT).join(RACES_REL_DIR).join(MANIFEST_NAME);
+            let text = fs::read_to_string(&manifest).unwrap_or_default();
+            let lines: Vec<&str> = text
+                .lines()
+                .filter(|l| l.trim_start().starts_with('{'))
+                .collect();
+            let tail = &lines[lines.len().saturating_sub(500)..];
+            Some(format!("{{\"manifest\":[{}]}}", tail.join(",")))
+        }
+        _ => None,
+    }
+}
+
+// ------------------------------------------------------------------ 自测
+// TODO(probe): 补齐到 race_store 60 项等价覆盖; 现为子集, CI 不跑 host test
+// (cdylib + Android 目标), 仅作语义锚点。
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_default_off() {
+        assert!(!parse_config("{}").enabled);
+        assert!(!parse_config("not json").enabled);
+        assert!(!parse_config(r#"{"enabled":true}"#).enabled); // 无 mode -> 关
+        let c = parse_config(r#"{"enabled":true,"mode":"probe"}"#);
+        assert!(c.enabled && c.mode == Mode::Probe);
+    }
+
+    #[test]
+    fn sha256_vector() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn breaker_disables() {
+        let s = State::new(parse_config(r#"{"enabled":true,"mode":"probe"}"#));
+        s.hash_ok.store(true, Ordering::Relaxed);
+        s.c1_hooked.store(true, Ordering::Relaxed);
+        s.refresh_gate();
+        assert!(s.active());
+        for _ in 0..BREAKER_FAIL_THRESHOLD {
+            s.note_failure("x");
+        }
+        assert!(!s.active());
+    }
+
+    #[test]
+    fn redact_and_serialize() {
+        let mut cap = Capture {
+            race_scenario: "AAAA".into(),
+            race_horse_data: r#"[{"viewer_id":12345,"x":1}]"#.into(),
+            trained_characters: r#"{"token":"abc","y":2}"#.into(),
+        };
+        redact_capture(&mut cap).unwrap();
+        assert!(!cap.race_horse_data.contains("12345"));
+        assert!(!cap.trained_characters.contains("abc"));
+        let txt = serialize_capture(&cap).unwrap();
+        assert!(txt.starts_with("Race Scenario:\nAAAA\n\nRace Horse Data Array\n"));
+        assert!(txt.contains("\n\nTrained Characters:\n"));
+    }
+
+    #[test]
+    fn validate_rejects() {
+        assert!(validate_section("").is_err());
+        assert!(validate_section("a\0b").is_err());
+        assert!(validate_section("ok\nline").is_ok());
+    }
+
+    #[test]
+    fn filename_shape() {
+        // 2026-12-23T00:00:00Z = 1797984000s
+        assert_eq!(format_filename(1_797_984_000_042), "26-12-23 00-00-00-042 race.txt");
+    }
+
+    #[test]
+    fn keys_json() {
+        let keys = top_level_keys(br#"{"race_scenario":"x","other":1}"#);
+        assert!(keys.contains(&"race_scenario".to_string()));
+    }
+
+    #[test]
+    fn extract_unconfirmed_fails_closed() {
+        assert!(extract_capture(b"{}").is_err());
+    }
+}

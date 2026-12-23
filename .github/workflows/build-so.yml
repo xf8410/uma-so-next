@@ -90,7 +90,7 @@ jobs:
                    ci_patch11.py ci_patch12.py ci_patch13.py ci_patch14.py ci_patch15.py \
                    ci_patch16.py ci_patch17.py ci_patch18.py ci_patch19.py ci_patch20.py \
                    ci_patch21.py ci_patch23.py ci_patch24.py ci_patch25.py \
-                   ci_patch41.py ci_patch42.py; do
+                   ci_patch41.py ci_patch42.py ci_patch43.py; do
             echo "--- $p"
             python3 "$p" 2>&1 | tee -a /tmp/patch.log
             test "${PIPESTATUS[0]}" -eq 0 || { echo "::error::patch failed: $p"; exit 1; }
@@ -118,7 +118,10 @@ jobs:
                    "fn mt_read_omakase_preference_skills" "fn mt_read_chara_skill_state" \
                    "fn mt_collect_partners" "fn mt_fix_person_dist" "MT_CFG_DIGEST" \
                    "fn mt_extract_live_event_choice_skills" "fn mt_event_skill_diag_json" \
-                   "/api/ai/eventskill" "mod watch_fault" "watch_fault::dispatch"; do
+                   "/api/ai/eventskill" "mod watch_fault" "watch_fault::dispatch" \
+                   "mod race_capture" "race_capture::dispatch" \
+                   "race_capture::on_decompress_response_ptr" \
+                   "race_capture::deserialize_hook_handler" "/race-capture/status"; do
             c=$(grep -c "$k" src/lib.rs)
             echo "  $k: $c"
             test "$c" -ge 1 || { echo "::error::missing $k"; exit 1; }
@@ -194,7 +197,7 @@ jobs:
           set -e
           SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
           ls -l "$SO"
-          for k in "URA_WATCH_FAULT_MARKER" "ura_watch_fault_v1"; do
+          for k in "URA_WATCH_FAULT_MARKER" "ura_watch_fault_v1" "URA_RACE_CAPTURE_MARKER" "ura_race_capture_v1" "race_scenario" "race-capture/status"; do
             grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 watch_fault 哨兵 $k"; exit 1; }
             echo "OK $k"
           done
@@ -261,7 +264,7 @@ jobs:
           echo "ok: engine config 0.3.0 embedded"
           echo "verify passed: $SIZE bytes"
       - name: dump error to repo
-        if: failure()
+        if: failure() && github.ref == 'refs/heads/main'
         run: |
           set +e
           {
@@ -288,10 +291,13 @@ jobs:
             hachimi_ura_plugin/src/lib.rs
             hachimi_ura_plugin/src/class_full.rs
             hachimi_ura_plugin/src/watch_fault.rs
+            hachimi_ura_plugin/src/race_capture.rs
+            hachimi_ura_plugin/src/offsets_722.rs
           if-no-files-found: warn
 
       - name: publish
-        if: success()
+        # 分支构建只验证不发布; 发布仅 main / tag
+        if: success() && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
