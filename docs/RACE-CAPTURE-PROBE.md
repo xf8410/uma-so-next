@@ -71,3 +71,18 @@
   分支构建不发布（publish 仅 main/tag），产物走 CI artifact 快照核对。
 - 真机验证清单（默认关验证、冒烟、单场、批量）未执行；
   TOS/封号风险不可量化，只读采集仍违反 TOS，别用主号。
+
+## 3.32.5 capture 版（2026-12-23 晚）
+真机命中实证：c1_hits=13、c1_race_hits=2、c2_hits=2（3.32.4，722）。
+- 网页开关：`GET /race-capture/capture-on` 写 mode:capture 到 hachimi 文件夹
+  并立即生效（重试 sniff/HUD 安装）；`/capture-off` 关闭持久化。
+- C1 赛道包落盘：响应体 msgpack/JSON 解析 + 递归脱敏（viewer_id/token 等）
+  -> `hachimi/races/yy-MM-dd HH-mm-ss-fff race.json`，manifest 追加一行。
+  解析失败 fail-closed 计数，不落原始二进制。
+- HUD 数值采样：hook `HorseRaceInfoReplay.get_RunMotionSpeed`，10Hz/马
+  读 distance/lane/speed/hp/max_hp/order/phase/used_skill_ids
+  -> `hachimi/races/*-hud.jsonl`（30s 无新行换文件）。
+- status 新增 hud_hooked/hud_hits/hud_written/hud_detail。
+操作：装 3.32.5 -> 进游戏 -> 开 capture-on -> 开 status 看
+active/hud_hooked true -> 跑练习比赛 -> hachimi/races 看 race.json + hud.jsonl。
+别用主号，未真机验证。

@@ -1,6 +1,6 @@
 // race_capture.rs — 小黑板赛道存储探针（722 接线版）
 //
-// 状态: 已接线（ci_patch43 单点注入），CI 编译验证；未真机验证，别用主号冒烟。
+// 状态: 3.32.4 真机命中实证 (c1=13 c1_race=2 c2=2); 3.32.5 capture 落盘+HUD 采样, 未真机验证, 别用主号。
 // 方案见 docs/RACE-CAPTURE-PROBE.md（源: PROBE-WIRING.md 2026-12-23）。
 //
 // 设计纪律:
@@ -18,7 +18,9 @@
 //     例外: C2 校验读 /proc/self/maps (每场一次, 仅开启时)。
 //   * fail-closed: so 哈希门禁不过/DecompressResponse 未 hook/脱敏失败/
 //     超限/异常内容 -> 不采集。C2 hook 失败只降级对照, 不阻断 C1。
-//   * 落盘 Download/uma_so/races/ (用户离线发 Muse 入库 xf8410/uma-race-data);
+//   * 落盘 hachimi/races/ (Android/media/<pkg>/hachimi/races 优先, MT 可见);
+//     capture: C1 响应体 msgpack/JSON 解析+递归脱敏 -> *.race.json;
+//     HUD: get_RunMotionSpeed hook 10Hz/马采样 -> *-hud.jsonl。
 //     跳过中继, 不持任何 token/口令, 不做出站网络请求, 不新增端口。
 //   * 日志永不打比赛内容: 只打长度 + SHA-256 前 16 hex + 顶层键名。
 
@@ -41,7 +43,7 @@ pub static URA_RACE_CAPTURE_MARKER: [u8; 19] = *b"ura_race_capture_v3";
 pub const CHUNK_BYTES: usize = 64 * 1024; // 单块拷贝/写入上限 64KiB
 pub const MAX_SECTION_BYTES: usize = 12 << 20; // 单段上限 12MiB
 pub const MAX_TOTAL_BYTES: usize = 16 << 20; // 单场 txt 上限 16MiB
-pub const MAX_QUEUE_ITEMS: usize = 64;
+pub const MAX_QUEUE_ITEMS: usize = 4096;
 pub const MAX_QUEUE_BYTES: usize = 32 << 20;
 pub const BREAKER_FAIL_THRESHOLD: usize = 5; // 连续失败达此数自动禁用
 
@@ -260,6 +262,10 @@ pub struct State {
     pub c2_hits: AtomicU64,
     pub dropped: AtomicU64,
     pub written: AtomicU64,
+    pub hud_hooked: AtomicBool,
+    pub hud_hits: AtomicU64,
+    pub hud_written: AtomicU64,
+    pub hud_detail: Mutex<String>,
 }
 
 impl State {
@@ -282,6 +288,10 @@ impl State {
             c2_hits: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             written: AtomicU64::new(0),
+            hud_hooked: AtomicBool::new(false),
+            hud_hits: AtomicU64::new(0),
+            hud_written: AtomicU64::new(0),
+            hud_detail: Mutex::new("hud hook not installed yet".to_string()),
         }
     }
     pub fn config(&self) -> Config {
@@ -320,7 +330,7 @@ impl State {
              \"c1_hooked\":{},\"c2_hooked\":{},\"gate_detail\":\"{}\",\"runtime_disabled\":{},\
              \"c1_hits\":{},\"c1_race_hits\":{},\"c2_hits\":{},\"dropped\":{},\"written\":{},\
              \"queue_depth\":{},\"races_files\":{},\"client\":\"{}/{}\",\"gate_started\":{},\"worker_started\":{},\"sniff_detail\":\"{}\",\"config_detail\":\"{}\",\
-             \"config_paths\":[{}],\"races_dir\":\"{}\"}}",
+             \"config_paths\":[{}],\"races_dir\":\"{}\",\"hud_hooked\":{},\"hud_hits\":{},\"hud_written\":{},\"hud_detail\":\"{}\"}}",
             self.config().enabled,
             if self.config().mode == Mode::Capture { "capture" } else { "probe" },
             self.active(),
@@ -354,6 +364,11 @@ impl State {
                 .first()
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
+            self.hud_hooked.load(Ordering::Relaxed),
+            self.hud_hits.load(Ordering::Relaxed),
+            self.hud_written.load(Ordering::Relaxed),
+            self.hud_detail.lock().map(|d| d.clone()).unwrap_or_default()
+                .replace('\\', "\\\\").replace('"', "\\\""),
         )
     }
 }
@@ -450,7 +465,11 @@ pub fn reload_config(state: &'static State, reason: &str) {
 /// 文件归游戏进程所有, 下次启动必可读。用户不用建文件/找路径。
 /// 只写前两候选 (app 专属目录), 不写 Download (分区存储他人文件问题)。
 fn write_config_file(enabled: bool) -> String {
-    let body = format!("{{\"enabled\":{},\"mode\":\"probe\"}}\n", enabled);
+    write_config_file_mode(enabled, "probe")
+}
+
+fn write_config_file_mode(enabled: bool, mode: &str) -> String {
+    let body = format!("{{\"enabled\":{},\"mode\":\"{}\"}}\n", enabled, mode);
     let mut notes: Vec<String> = Vec::new();
     for cand in config_candidates(Path::new(SDCARD_ROOT)).into_iter().take(2) {
         let dir_ok = cand.parent().map(|d| fs::create_dir_all(d).is_ok()).unwrap_or(false);
@@ -480,6 +499,45 @@ pub fn web_enable_probe() -> String {
         state.config().enabled,
         wrote.replace('"', "\\\"")
     )
+}
+
+/// GET /race-capture/capture-on 一步开启 capture (3.32.5, 用户明确要求网页开关):
+/// 写 mode:"capture" 到 hachimi 文件夹 + 立即重读; C1 包落盘 *.race.json,
+/// HUD 采样落盘 *-hud.jsonl。HUD/C2 hook 在 sniff 安装尾部按配置安装,
+/// capture-on 时若未装会重试 install_api_sniff_hooks, 一般不用重启;
+/// status 看 hud_hooked/c2_hooked, 若 false 重启游戏一次。
+pub fn web_enable_capture() -> String {
+    let state = init_once();
+    state.runtime_disabled.store(false, Ordering::Relaxed);
+    state.consec_failures.store(0, Ordering::Relaxed);
+    let wrote = write_config_file_mode(true, "capture");
+    reload_config(state, "web-capture-on");
+    retry_sniff_install_if_needed();
+    log_line(&format!("web capture-on {wrote} enabled={} mode={:?}",
+        state.config().enabled, state.config().mode));
+    format!(
+        "{{\"ok\":true,\"enabled\":{},\"mode\":\"capture\",\"wrote\":\"{}\",\
+         \"next\":\"open /race-capture/status, check active/hud_hooked true, then run a race; files in hachimi/races\"}}",
+        state.config().enabled,
+        wrote.replace('"', "\\\"")
+    )
+}
+
+/// GET /race-capture/capture-off 关闭并持久化 (写 enabled:false)。
+pub fn web_disable_capture() -> String {
+    let state = init_once();
+    let wrote = write_config_file_mode(false, "capture");
+    reload_config(state, "web-capture-off");
+    log_line(&format!("web capture-off {wrote}"));
+    format!(
+        "{{\"ok\":true,\"enabled\":{},\"wrote\":\"{}\"}}",
+        state.config().enabled,
+        wrote.replace('"', "\\\"")
+    )
+}
+
+pub fn hud_hooked() -> bool {
+    STATE.get().map(|s| s.hud_hooked.load(Ordering::Relaxed)).unwrap_or(false)
 }
 
 /// GET /race-capture/probe-off 一步关闭并持久化 (写 enabled:false)。
@@ -541,8 +599,12 @@ pub fn note_sniff_early_return(where_: &str) {
 /// 函数内各 hook 均有 ADDR==0 守卫, 重入不重复 hook。
 pub fn retry_sniff_install_if_needed() {
     let s = init_once();
-    if s.config().enabled && !s.c1_hooked.load(Ordering::Relaxed) {
-        log_line("retry install_api_sniff_hooks (enabled but c1 not hooked)");
+    if s.config().enabled
+        && (!s.c1_hooked.load(Ordering::Relaxed)
+            || !s.c2_hooked.load(Ordering::Relaxed)
+            || !s.hud_hooked.load(Ordering::Relaxed))
+    {
+        log_line("retry install_api_sniff_hooks (enabled but c1/c2/hud not all hooked)");
         unsafe { crate::install_api_sniff_hooks(); }
     }
 }
@@ -693,8 +755,9 @@ fn hash_libil2cpp() -> Option<(String, String)> {
 
 // ------------------------------------------------------------------ 队列
 pub struct Job {
-    pub body: Vec<u8>, // C1 解压后响应体拷贝 (已过长度校验, 含 race_scenario)
+    pub body: Vec<u8>, // C1 解压后响应体拷贝 (已过长度校验, 含 race_scenario); HUD 行时为空
     pub captured_at_ms: i64,
+    pub hud_line: Option<String>, // Some = HUD 采样 JSONL 一行 (3.32.5)
 }
 
 pub struct Queue {
@@ -712,10 +775,11 @@ impl Queue {
             Ok(g) => g,
             Err(_) => return false,
         };
-        if g.0.len() >= MAX_QUEUE_ITEMS || g.1 + job.body.len() > MAX_QUEUE_BYTES {
+        let job_bytes = job.body.len() + job.hud_line.as_ref().map(|s| s.len()).unwrap_or(0);
+        if g.0.len() >= MAX_QUEUE_ITEMS || g.1 + job_bytes > MAX_QUEUE_BYTES {
             return false;
         }
-        g.1 += job.body.len();
+        g.1 += job_bytes;
         g.0.push_back(job);
         self.cond.notify_one();
         true
@@ -727,7 +791,7 @@ impl Queue {
         let g = self.inner.lock().ok()?;
         let (mut g, _) = self.cond.wait_timeout(g, dur).ok()?;
         let job = g.0.pop_front()?;
-        g.1 = g.1.saturating_sub(job.body.len());
+        g.1 = g.1.saturating_sub(job.body.len() + job.hud_line.as_ref().map(|s| s.len()).unwrap_or(0));
         Some(job)
     }
 }
@@ -773,7 +837,7 @@ pub fn on_decompress_response_ptr(ptr: usize) {
             for chunk in data.chunks(CHUNK_BYTES) {
                 copy.extend_from_slice(chunk);
             }
-            if queue().try_push(Job { body: copy, captured_at_ms: now_ms() }) {
+            if queue().try_push(Job { body: copy, captured_at_ms: now_ms(), hud_line: None }) {
                 state.c1_race_hits.fetch_add(1, Ordering::Relaxed);
             } else {
                 state.note_failure("queue_full");
@@ -920,11 +984,121 @@ pub fn top_level_keys(body: &[u8]) -> Vec<String> {
     keys
 }
 
-/// 从响应体提取三段。字段对应关系须经 probe 阶段键名清单实物确认后填入;
-/// 未确认前返回 Err, capture 模式整场丢弃 (fail-closed, 不猜字段名)。
-/// TODO(probe): 键名对账后在此按 msgpack 路径取 race_scenario 及另两段原文。
+/// 三段提取保留作兼容 (RaceAnalyzer txt 口径); 3.32.5 capture 主路走
+/// extract_capture_json 全包落盘, 不再因三段映射未确认整场丢弃。
 pub fn extract_capture(_body: &[u8]) -> Result<Capture, &'static str> {
     Err("field_mapping_unconfirmed")
+}
+
+fn b64_encode(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for ch in data.chunks(3) {
+        let b = [ch[0], *ch.get(1).unwrap_or(&0), *ch.get(2).unwrap_or(&0)];
+        out.push(T[(b[0] >> 2) as usize] as char);
+        out.push(T[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if ch.len() > 1 { T[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char } else { '=' });
+        out.push(if ch.len() > 2 { T[(b[2] & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn is_sensitive_key(k: &str) -> bool {
+    let l = k.to_ascii_lowercase();
+    REDACT_KEYS.iter().any(|s| l == *s || l.contains(s))
+        || l.contains("viewer") || l == "trainer_name" || l == "user_name"
+}
+
+fn redact_json_value(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(map) => {
+            for (k, val) in map.iter_mut() {
+                if is_sensitive_key(k) {
+                    *val = serde_json::Value::String("[REDACTED]".to_string());
+                } else {
+                    redact_json_value(val);
+                }
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for val in arr.iter_mut() { redact_json_value(val); }
+        }
+        _ => {}
+    }
+}
+
+fn rmpv_to_json(v: &rmpv::Value) -> serde_json::Value {
+    use serde_json::Value as J;
+    match v {
+        rmpv::Value::Nil => J::Null,
+        rmpv::Value::Boolean(b) => J::Bool(*b),
+        rmpv::Value::Integer(i) => {
+            if let Some(x) = i.as_i64() { J::Number(x.into()) }
+            else if let Some(x) = i.as_u64() { J::Number(x.into()) }
+            else { J::Null }
+        }
+        rmpv::Value::F32(f) => serde_json::Number::from_f64(*f as f64).map(J::Number).unwrap_or(J::Null),
+        rmpv::Value::F64(f) => serde_json::Number::from_f64(*f).map(J::Number).unwrap_or(J::Null),
+        rmpv::Value::String(s) => J::String(s.as_str().unwrap_or("").to_string()),
+        rmpv::Value::Binary(b) => {
+            let mut m = serde_json::Map::new();
+            m.insert("$binary_b64".to_string(), J::String(b64_encode(b)));
+            m.insert("$binary_len".to_string(), J::Number((b.len() as u64).into()));
+            J::Object(m)
+        }
+        rmpv::Value::Array(a) => J::Array(a.iter().map(rmpv_to_json).collect()),
+        rmpv::Value::Map(pairs) => {
+            let mut m = serde_json::Map::new();
+            for (k, val) in pairs {
+                let key = match k {
+                    rmpv::Value::String(s) => s.as_str().unwrap_or("").to_string(),
+                    rmpv::Value::Integer(i) => i.to_string(),
+                    other => format!("{other:?}"),
+                };
+                m.insert(key, rmpv_to_json(val));
+            }
+            J::Object(m)
+        }
+        rmpv::Value::Ext(ty, b) => {
+            let mut m = serde_json::Map::new();
+            m.insert("$ext_type".to_string(), J::Number((*ty as i64).into()));
+            m.insert("$ext_b64".to_string(), J::String(b64_encode(b)));
+            J::Object(m)
+        }
+    }
+}
+
+/// C1 响应体 -> 脱敏 JSON 全包 (3.32.5)。msgpack 优先, JSON 次之;
+/// 两者都解析失败 fail-closed Err (不落原始二进制, 防 viewer_id 等明文外泄)。
+pub fn extract_capture_json(body: &[u8]) -> Result<String, &'static str> {
+    let mut value = if let Ok(v) = rmpv::decode::read_value(&mut &body[..]) {
+        // msgpack 误判防护: 顶层须为 Map/Array 才采信 (JSON 文本首字节
+        // '{' 会被 msgpack 读成 fixmap 残缺值, 故 JSON 先行更稳)
+        if matches!(v, rmpv::Value::Map(_) | rmpv::Value::Array(_)) {
+            rmpv_to_json(&v)
+        } else if let Ok(j) = serde_json::from_slice::<serde_json::Value>(body) {
+            j
+        } else {
+            return Err("body_parse_failed");
+        }
+    } else if let Ok(j) = serde_json::from_slice::<serde_json::Value>(body) {
+        j
+    } else {
+        return Err("body_parse_failed");
+    };
+    // JSON 文本被 msgpack 误读成 Map 的情形: body 以 { 或 [ 开头且 JSON 可解析时以 JSON 为准
+    let first = body.iter().find(|b| !b.is_ascii_whitespace());
+    if matches!(first, Some(b'{') | Some(b'[')) {
+        if let Ok(j) = serde_json::from_slice::<serde_json::Value>(body) {
+            value = j;
+        }
+    }
+    redact_json_value(&mut value);
+    let text = serde_json::to_string(&value).map_err(|_| "json_serialize_failed")?;
+    if text.len() > MAX_TOTAL_BYTES {
+        return Err("total_too_large");
+    }
+    Ok(text)
 }
 
 pub fn validate_section(s: &str) -> Result<(), &'static str> {
@@ -1068,7 +1242,7 @@ pub fn quota_exceeded(dir: &Path, cfg: &Config) -> (bool, usize) {
     let mut bytes = 0u64;
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.flatten() {
-            if e.path().extension().is_some_and(|x| x == "txt") {
+            if e.path().extension().is_some_and(|x| x == "txt" || x == "json" || x == "jsonl") {
                 count += 1;
                 bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
             }
@@ -1088,12 +1262,36 @@ fn append_manifest(dir: &Path, line: &str) {
 // ------------------------------------------------------------------ 工作线程
 pub fn worker_loop(state: &State, queue: &Queue, sdcard_root: &Path, running: &AtomicBool) {
     let races_dir: PathBuf = pick_races_dir(sdcard_root);
+    let mut hud_file: Option<PathBuf> = None;
+    let mut hud_last_ms: i64 = 0;
     while running.load(Ordering::Relaxed) {
         let Some(job) = queue.pop_timeout(Duration::from_millis(500)) else { continue };
         if !state.active() {
             continue; // 关采集后队列残留直接丢弃
         }
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if let Some(line) = &job.hud_line {
+                // HUD 采样行 append 到本场 *-hud.jsonl; 30s 无新行视为新场换文件
+                if hud_file.is_none() || job.captured_at_ms - hud_last_ms > 30_000 {
+                    let name = format_filename(job.captured_at_ms)
+                        .replace(" race.txt", "-hud.jsonl");
+                    hud_file = Some(races_dir.join(name));
+                    log_line(&format!("hud sample file={}", hud_file.as_ref().unwrap().display()));
+                }
+                hud_last_ms = job.captured_at_ms;
+                let path = hud_file.clone().unwrap();
+                let wrote = fs::create_dir_all(&races_dir).is_ok()
+                    && fs::OpenOptions::new().create(true).append(true).open(&path)
+                        .and_then(|mut f| writeln!(f, "{line}"))
+                        .is_ok();
+                if wrote {
+                    state.hud_written.fetch_add(1, Ordering::Relaxed);
+                    state.note_success();
+                } else {
+                    state.note_failure("hud_write");
+                }
+                return;
+            }
             match state.config().mode {
                 Mode::Probe => {
                     // 冒烟版: 只打长度+哈希+键名, 不落盘任何内容。
@@ -1130,21 +1328,22 @@ pub fn worker_loop(state: &State, queue: &Queue, sdcard_root: &Path, running: &A
 }
 
 fn process_capture(job: &Job, races_dir: &Path) -> Result<String, &'static str> {
-    let mut cap = extract_capture(&job.body)?;
-    redact_capture(&mut cap)?; // fail-closed: 脱敏失败整场丢弃
-    let txt = serialize_capture(&cap)?;
-    let filename = format_filename(job.captured_at_ms);
+    // 3.32.5: 全包脱敏 JSON 落盘 (含 race_scenario 原文段), 不再等三段映射
+    let txt = extract_capture_json(&job.body)?;
+    let filename = format_filename(job.captured_at_ms).replace(" race.txt", " race.json");
     write_atomic(races_dir, &filename, &txt)?;
     append_manifest(
         races_dir,
         &format!(
-            "{{\"file\":\"{}\",\"sha256\":\"{}\",\"scenario_len\":{},\"horse_len\":{},\
-             \"trained_len\":{},\"source\":\"c1\",\"client\":\"{}/{}\",\"captured_at_ms\":{}}}",
+            "{{\"file\":\"{}\",\"sha256\":\"{}\",\"bytes\":{},\"body_len\":{},\
+             \"body_sha256\":\"{}\",\"keys\":{:?},\"source\":\"c1-capture\",\
+             \"client\":\"{}/{}\",\"captured_at_ms\":{}}}",
             filename,
             sha256_hex(txt.as_bytes()),
-            cap.race_scenario.len(),
-            cap.race_horse_data.len(),
-            cap.trained_characters.len(),
+            txt.len(),
+            job.body.len(),
+            sha256_prefix(&job.body),
+            top_level_keys(&job.body),
             CLIENT_VERSION_CODE,
             CLIENT_VERSION_NAME,
             job.captured_at_ms
@@ -1153,10 +1352,186 @@ fn process_capture(job: &Job, races_dir: &Path) -> Result<String, &'static str> 
     Ok(filename)
 }
 
+// ------------------------------------------------------------------ HUD 采样 (3.32.5)
+// hook Gallop.HorseRaceInfoReplay.get_RunMotionSpeed (每帧每马, TLG/HUD 同点),
+// 先透传原函数, 后 10Hz/马节流读字段直读采样, JSONL 入队工作线程落盘。
+// 字段偏移由 ci_patch43 安装尾部按名解析 (find_field_offset 走父类链) 后登记,
+// 不硬编码 RVA/偏移。722 实物: _hp/_maxHp/_distance/_laneDistance/_lastSpeed/
+// _phase/_skillManager 在 HorseRaceInfo, _usedSkillIdList 在 SkillManager,
+// CurOrder 为自动属性 backing field。
+#[derive(Clone, Copy)]
+pub struct HudOffsets {
+    pub hp: i32,
+    pub max_hp: i32,
+    pub distance: i32,
+    pub lane_distance: i32,
+    pub last_speed: i32,
+    pub phase: i32,
+    pub cur_order: i32,
+    pub skill_manager: i32,
+    pub used_skill_id_list: i32,
+}
+
+static HUD_OFFSETS: Mutex<Option<HudOffsets>> = Mutex::new(None);
+static HUD_LAST_SAMPLE: Mutex<Option<std::collections::HashMap<usize, i64>>> = Mutex::new(None);
+
+pub fn register_hud_offsets(off: HudOffsets) {
+    if let Ok(mut g) = HUD_OFFSETS.lock() {
+        *g = Some(off);
+    }
+    log_line(&format!(
+        "hud offsets hp={} max_hp={} distance={} lane={} last_speed={} phase={} order={} skill_mgr={} used_list={}",
+        off.hp, off.max_hp, off.distance, off.lane_distance, off.last_speed,
+        off.phase, off.cur_order, off.skill_manager, off.used_skill_id_list
+    ));
+}
+
+pub fn note_hud_hooked(addr: usize) {
+    let s = init_once();
+    s.hud_hooked.store(true, Ordering::Relaxed);
+    if let Ok(mut d) = s.hud_detail.lock() {
+        *d = format!("get_RunMotionSpeed hooked@0x{:x}", addr);
+    }
+    log_line(&format!("hud get_RunMotionSpeed hooked at 0x{:x}", addr));
+}
+
+pub fn note_hud_install_failed(detail: &str) {
+    let s = init_once();
+    if let Ok(mut d) = s.hud_detail.lock() {
+        *d = detail.to_string();
+    }
+    log_line(&format!("hud install failed: {detail}"));
+}
+
+fn read_f32_at(obj: usize, offset: i32) -> Option<f32> {
+    if obj == 0 || offset < 0 {
+        return None;
+    }
+    let v = unsafe { std::ptr::read_unaligned::<f32>((obj as *const u8).add(offset as usize) as *const f32) };
+    if v.is_finite() { Some(v) } else { None }
+}
+
+fn read_i32_at(obj: usize, offset: i32) -> Option<i32> {
+    if obj == 0 || offset < 0 {
+        return None;
+    }
+    Some(unsafe { std::ptr::read_unaligned::<i32>((obj as *const u8).add(offset as usize) as *const i32) })
+}
+
+fn read_ptr_at_usize(obj: usize, offset: i32) -> usize {
+    if obj == 0 || offset < 0 {
+        return 0;
+    }
+    unsafe { std::ptr::read_unaligned::<usize>((obj as *const u8).add(offset as usize) as *const usize) }
+}
+
+/// SkillManager._usedSkillIdList (List<int>) 直读: List 布局
+/// _items ptr@+16, _size i32@+24; int[] len@+24, data@+32。
+fn read_used_skill_ids(horse: usize, off: &HudOffsets) -> Vec<i32> {
+    let sm = read_ptr_at_usize(horse, off.skill_manager);
+    if sm == 0 || sm % 8 != 0 {
+        return Vec::new();
+    }
+    let list = read_ptr_at_usize(sm, off.used_skill_id_list);
+    if list == 0 || list % 8 != 0 {
+        return Vec::new();
+    }
+    let items = read_ptr_at_usize(list, 16);
+    let size = read_i32_at(list, 24).unwrap_or(0);
+    if items == 0 || items % 8 != 0 || size <= 0 || size > 64 {
+        return Vec::new();
+    }
+    let arr_len = unsafe {
+        std::ptr::read_unaligned::<u64>((items as *const u8).add(24) as *const u64)
+    } as usize;
+    let n = (size as usize).min(arr_len).min(64);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let v = unsafe {
+            std::ptr::read_unaligned::<i32>((items as *const u8).add(32 + i * 4) as *const i32)
+        };
+        if v > 0 {
+            out.push(v);
+        }
+    }
+    out
+}
+
+fn fmt_opt_f32(v: Option<f32>) -> String {
+    match v {
+        Some(x) => format!("{:.4}", x),
+        None => "null".to_string(),
+    }
+}
+
+/// get_RunMotionSpeed hook: (this, MethodInfo*) -> f32。先透传, 后采样。
+pub extern "C" fn run_motion_speed_hook_handler(this: usize, method_info: usize) -> f32 {
+    let result = unsafe {
+        let trampoline = crate::interceptor_get_trampoline(run_motion_speed_hook_handler as usize);
+        if trampoline == 0 {
+            return 0.0;
+        }
+        type FnType = unsafe extern "C" fn(usize, usize) -> f32;
+        let original: FnType = std::mem::transmute(trampoline);
+        original(this, method_info)
+    };
+    if let Some(state) = STATE.get() {
+        if state.active() && state.config().mode == Mode::Capture && this != 0 {
+            state.hud_hits.fetch_add(1, Ordering::Relaxed);
+            let now = now_ms();
+            let due = {
+                let mut guard = match HUD_LAST_SAMPLE.lock() {
+                    Ok(g) => g,
+                    Err(_) => return result,
+                };
+                let map = guard.get_or_insert_with(std::collections::HashMap::new);
+                if map.len() > 64 {
+                    map.retain(|_, &mut last| now - last < 30_000);
+                }
+                let last = map.get(&this).copied().unwrap_or(0);
+                if now - last >= 100 {
+                    map.insert(this, now);
+                    true
+                } else {
+                    false
+                }
+            };
+            if due {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let off = match HUD_OFFSETS.lock() {
+                        Ok(g) => *g,
+                        Err(_) => None,
+                    };
+                    let Some(off) = off else { return };
+                    let used = read_used_skill_ids(this, &off);
+                    let line = format!(
+                        "{{\"type\":\"hud\",\"t_ms\":{},\"horse\":\"{}\",\"d\":{},\"lane\":{},\"sp\":{},\"rms\":{},\"hp\":{},\"max_hp\":{},\"ord\":{},\"ph\":{},\"used_skill_ids\":{:?}}}",
+                        now,
+                        sha256_prefix(&this.to_le_bytes()),
+                        fmt_opt_f32(read_f32_at(this, off.distance)),
+                        fmt_opt_f32(read_f32_at(this, off.lane_distance)),
+                        fmt_opt_f32(read_f32_at(this, off.last_speed)),
+                        fmt_opt_f32(if result.is_finite() { Some(result) } else { None }),
+                        fmt_opt_f32(read_f32_at(this, off.hp)),
+                        fmt_opt_f32(read_f32_at(this, off.max_hp)),
+                        read_i32_at(this, off.cur_order).map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+                        read_i32_at(this, off.phase).map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+                        used,
+                    );
+                    if !queue().try_push(Job { body: Vec::new(), captured_at_ms: now, hud_line: Some(line) }) {
+                        state.dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                }));
+            }
+        }
+    }
+    result
+}
+
 // ------------------------------------------------------------------ 18765 端点
 // 已登记 ENDPOINTS 表 (ci_patch43): GET /race-capture/status,
 // POST /race-capture/disable, GET /race-capture/manifest。
-// 不提供 enable: 开采集只能改本地配置文件。状态/清单无比赛内容。
+// 3.32.5: probe-on/capture-on 网页开关 (18765 只绑本机, 用户明确要求)。
 pub fn dispatch(path: &str, req: &str) -> Option<String> {
     match path {
         "/race-capture/status" => {
@@ -1169,6 +1544,8 @@ pub fn dispatch(path: &str, req: &str) -> Option<String> {
         }
         "/race-capture/probe-on" => Some(web_enable_probe()),
         "/race-capture/probe-off" => Some(web_disable_probe()),
+        "/race-capture/capture-on" => Some(web_enable_capture()),
+        "/race-capture/capture-off" => Some(web_disable_capture()),
         "/race-capture/disable" => {
             if !req.starts_with("POST ") {
                 return Some("{\"ok\":false,\"error\":\"POST required\"}".to_string());
@@ -1276,5 +1653,38 @@ mod tests {
     #[test]
     fn extract_unconfirmed_fails_closed() {
         assert!(extract_capture(b"{}").is_err());
+    }
+
+    #[test]
+    fn capture_json_redacts() {
+        let out = extract_capture_json(
+            br#"{"race_scenario":"AAAA","viewer_id":12345,"nested":{"token":"abc"}}"#,
+        )
+        .unwrap();
+        assert!(out.contains("race_scenario"));
+        assert!(!out.contains("12345"));
+        assert!(!out.contains("abc"));
+        assert!(out.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn capture_msgpack_redacts() {
+        // {"race_scenario":"AAAA","viewer_id":12345} 手写 msgpack
+        let mut body = vec![0x82u8];
+        body.push(0xad);
+        body.extend_from_slice(b"race_scenario");
+        body.push(0xa4);
+        body.extend_from_slice(b"AAAA");
+        body.push(0xa9);
+        body.extend_from_slice(b"viewer_id");
+        body.extend_from_slice(&[0xcd, 0x30, 0x39]); // uint16 12345
+        let out = extract_capture_json(&body).unwrap();
+        assert!(out.contains("race_scenario"));
+        assert!(!out.contains("12345"));
+    }
+
+    #[test]
+    fn capture_garbage_fails_closed() {
+        assert!(extract_capture_json(&[0xff, 0xff, 0xff]).is_err());
     }
 }

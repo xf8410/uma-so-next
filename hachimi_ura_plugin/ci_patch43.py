@@ -41,6 +41,8 @@ if '"/race-capture/status"' not in text:
         '    "/race-capture/disable",\n'
         '    "/race-capture/probe-on",\n'
         '    "/race-capture/probe-off",\n'
+        '    "/race-capture/capture-on",\n'
+        '    "/race-capture/capture-off",\n'
         '    "/race-capture/manifest",\n'
         '];'
     )
@@ -100,7 +102,8 @@ if "note_sniff_early_return" not in text:
         sys.exit(f"anchor not unique: all_hooked early return ({text.count(anchor)})")
     repl = """    if all_hooked {
         crate::race_capture::note_c1_hooked(true);
-        if !crate::race_capture::enabled_config() || crate::race_capture::c2_hooked() {
+        if !crate::race_capture::enabled_config()
+            || (crate::race_capture::c2_hooked() && crate::race_capture::hud_hooked()) {
             return;
         }
         // 已开启且 C2 未装: 落穿到尾部装 C2 (各 hook 有 ADDR==0 守卫)
@@ -151,6 +154,57 @@ if "race_capture::note_c2_hooked" not in text:  # 3.32.4: 5a已含note_c1, 尾�
                 set_hook_status("race_capture.c2", &format!("hooked@0x{:x}", addr));
             } else {
                 set_hook_status("race_capture.c2", "failed: resolve_or_hook");
+            }
+        }
+    }
+    // race_capture HUD 采样 (3.32.5): hook HorseRaceInfoReplay.get_RunMotionSpeed,
+    // 字段偏移按名解析登记 (find_field_offset 走父类链), 仅配置开启时安装
+    if crate::race_capture::enabled_config() && !crate::race_capture::hud_hooked() {
+        let replay_class = get_class(
+            umamusume,
+            to_cstr("Gallop").as_ptr(),
+            to_cstr("HorseRaceInfoReplay").as_ptr(),
+        );
+        if replay_class.is_null() {
+            crate::race_capture::note_hud_install_failed("HorseRaceInfoReplay class_not_found");
+            set_hook_status("race_capture.hud", "failed: class_not_found");
+        } else {
+            let skill_class = get_class(
+                umamusume,
+                to_cstr("Gallop").as_ptr(),
+                to_cstr("SkillManager").as_ptr(),
+            );
+            crate::race_capture::register_hud_offsets(crate::race_capture::HudOffsets {
+                hp: find_field_offset(replay_class, "_hp"),
+                max_hp: find_field_offset(replay_class, "_maxHp"),
+                distance: find_field_offset(replay_class, "_distance"),
+                lane_distance: find_field_offset(replay_class, "_laneDistance"),
+                last_speed: find_field_offset(replay_class, "_lastSpeed"),
+                phase: find_field_offset(replay_class, "_phase"),
+                cur_order: find_field_offset(replay_class, "CurOrder"),
+                skill_manager: find_field_offset(replay_class, "_skillManager"),
+                used_skill_id_list: if skill_class.is_null() {
+                    -1
+                } else {
+                    find_field_offset(skill_class, "_usedSkillIdList")
+                },
+            });
+            let addr = get_method_addr(
+                replay_class as usize,
+                to_cstr("get_RunMotionSpeed").as_ptr(),
+                0,
+            );
+            if addr != 0
+                && interceptor_hook(
+                    addr,
+                    crate::race_capture::run_motion_speed_hook_handler as usize,
+                )
+            {
+                crate::race_capture::note_hud_hooked(addr);
+                set_hook_status("race_capture.hud", &format!("hooked@0x{:x}", addr));
+            } else {
+                crate::race_capture::note_hud_install_failed("get_RunMotionSpeed resolve_or_hook failed");
+                set_hook_status("race_capture.hud", "failed: resolve_or_hook");
             }
         }
     }
