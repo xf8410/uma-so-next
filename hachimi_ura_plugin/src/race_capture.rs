@@ -35,7 +35,7 @@ use crate::offsets_722::{CLIENT_VERSION_CODE, CLIENT_VERSION_NAME, EXPECTED_SO_S
 
 /// 编译产物哨兵: CI 在 .so 中检查, 确认 race_capture 真被链入 (防补丁链假账)。
 #[no_mangle]
-pub static URA_RACE_CAPTURE_MARKER: [u8; 19] = *b"ura_race_capture_v2";
+pub static URA_RACE_CAPTURE_MARKER: [u8; 19] = *b"ura_race_capture_v3";
 
 // ------------------------------------------------------------------ 常量
 pub const CHUNK_BYTES: usize = 64 * 1024; // 单块拷贝/写入上限 64KiB
@@ -48,6 +48,78 @@ pub const BREAKER_FAIL_THRESHOLD: usize = 5; // 连续失败达此数自动禁�
 pub const SDCARD_ROOT: &str = "/sdcard";
 pub const CONFIG_REL_PATH: &str = "Download/uma_so/race_capture.json";
 pub const RACES_REL_DIR: &str = "Download/uma_so/races";
+pub const FALLBACK_PKG: &str = "jp.co.cygames.umamusume";
+
+/// 当前进程包名 (/proc/self/cmdline 首段), 异常回退日服包名。
+/// Android/media 与 Android/data 候选路径都按包名拼。
+pub fn current_pkg() -> String {
+    let raw = fs::read("/proc/self/cmdline").unwrap_or_default();
+    let first = raw.split(|b| *b == 0).next().unwrap_or(&[]);
+    let pkg = String::from_utf8_lossy(first).trim().to_string();
+    if !pkg.is_empty()
+        && pkg.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        pkg
+    } else {
+        FALLBACK_PKG.to_string()
+    }
+}
+
+/// config 候选路径 (3.32.3, 按序尝试, 首个可读生效):
+/// 1. Android/media/<pkg>/hachimi/ —— app 专属媒体目录, 无需存储权限,
+///    boot_trace 已实证可写, 文件管理器可达;
+/// 2. Android/data/<pkg>/files/uma_so/ —— app 外部文件目录, 无需权限;
+/// 3. Download/uma_so/ —— 旧路径。真机实证: 分区存储下游戏进程读
+///    文件管理器放入 Download 的文件 PermissionDenied (他人文件),
+///    而写自己建的 ura.log 正常, 故 Download 降为末位兜底。
+pub fn config_candidates(sdcard_root: &Path) -> Vec<PathBuf> {
+    let pkg = current_pkg();
+    vec![
+        sdcard_root.join(format!("Android/media/{pkg}/hachimi/race_capture.json")),
+        sdcard_root.join(format!("Android/data/{pkg}/files/uma_so/race_capture.json")),
+        sdcard_root.join(CONFIG_REL_PATH),
+    ]
+}
+
+/// races 落盘候选 (与 config 同理, capture 写新文件同样受分区存储限制)。
+pub fn races_dir_candidates(sdcard_root: &Path) -> Vec<PathBuf> {
+    let pkg = current_pkg();
+    vec![
+        sdcard_root.join(format!("Android/media/{pkg}/hachimi/races")),
+        sdcard_root.join(format!("Android/data/{pkg}/files/uma_so/races")),
+        sdcard_root.join(RACES_REL_DIR),
+    ]
+}
+
+/// 首个能建目录的 races 路径; 全失败回退 Download 旧路径 (写时再报错计数)。
+pub fn pick_races_dir(sdcard_root: &Path) -> PathBuf {
+    let cands = races_dir_candidates(sdcard_root);
+    for d in &cands {
+        if fs::create_dir_all(d).is_ok() {
+            return d.clone();
+        }
+    }
+    cands.into_iter().last().unwrap_or_else(|| sdcard_root.join(RACES_REL_DIR))
+}
+
+/// 在前两候选目录种 example 文件 (不存在才写, 不覆盖用户文件):
+/// 用户把 race_capture.example.json 改名为 race_capture.json 即开启,
+/// 不必自己建文件/猜路径。example 本身不被读取, 不会自动开启采集。
+fn seed_config_examples(sdcard_root: &Path) {
+    for cand in config_candidates(sdcard_root).into_iter().take(2) {
+        if let Some(dir) = cand.parent() {
+            if fs::create_dir_all(dir).is_ok() {
+                let example = dir.join("race_capture.example.json");
+                if !example.exists() {
+                    let _ = fs::write(
+                        &example,
+                        "{\"enabled\":true,\"mode\":\"probe\"}\n",
+                    );
+                }
+            }
+        }
+    }
+}
 pub const MANIFEST_NAME: &str = "manifest.jsonl";
 const RACE_KEY: &[u8] = b"race_scenario";
 
@@ -146,21 +218,27 @@ pub fn load_config(sdcard_root: &Path) -> Config {
 /// 读配置并返回可观测细节 (3.32.2): 读失败不再无声落默认,
 /// detail 进 status.config_detail 与 ura.log, 一眼区分没文件/没权限/解析关。
 pub fn load_config_detail(sdcard_root: &Path) -> (Config, String) {
-    let path = sdcard_root.join(CONFIG_REL_PATH);
-    match fs::read_to_string(&path) {
-        Ok(text) => {
-            let cfg = parse_config(&text);
-            let detail = format!(
-                "read ok {} bytes={} enabled={} mode={:?}",
-                path.display(), text.len(), cfg.enabled, cfg.mode
-            );
-            (cfg, detail)
+    seed_config_examples(sdcard_root);
+    // 逐候选尝试, detail 记录全部尝试路径与结果 (3.32.3),
+    // status.config_detail 一眼看清哪条通/哪条被权限挡。
+    let mut attempts: Vec<String> = Vec::new();
+    for path in config_candidates(sdcard_root) {
+        match fs::read_to_string(&path) {
+            Ok(text) => {
+                let cfg = parse_config(&text);
+                attempts.push(format!(
+                    "read ok {} bytes={} enabled={} mode={:?}",
+                    path.display(), text.len(), cfg.enabled, cfg.mode
+                ));
+                return (cfg, attempts.join("; "));
+            }
+            Err(e) => attempts.push(format!(
+                "read FAIL {} kind={:?}",
+                path.display(), e.kind()
+            )),
         }
-        Err(e) => (
-            Config::default(),
-            format!("read FAIL {} kind={:?} err={}", path.display(), e.kind(), e),
-        ),
     }
+    (Config::default(), attempts.join("; "))
 }
 
 // ------------------------------------------------------------------ 全局状态
@@ -239,7 +317,8 @@ impl State {
             "{{\"enabled\":{},\"mode\":\"{}\",\"active\":{},\"gate_ok\":{},\"hash_ok\":{},\
              \"c1_hooked\":{},\"c2_hooked\":{},\"gate_detail\":\"{}\",\"runtime_disabled\":{},\
              \"c1_hits\":{},\"c1_race_hits\":{},\"c2_hits\":{},\"dropped\":{},\"written\":{},\
-             \"queue_depth\":{},\"races_files\":{},\"client\":\"{}/{}\",\"config_detail\":\"{}\"}}",
+             \"queue_depth\":{},\"races_files\":{},\"client\":\"{}/{}\",\"config_detail\":\"{}\",\
+             \"config_paths\":[{}],\"races_dir\":\"{}\"}}",
             self.config().enabled,
             if self.config().mode == Mode::Capture { "capture" } else { "probe" },
             self.active(),
@@ -260,6 +339,15 @@ impl State {
             CLIENT_VERSION_NAME,
             self.config_detail.lock().map(|d| d.clone()).unwrap_or_default()
                 .replace('\\', "\\\\").replace('"', "\\\""),
+            config_candidates(Path::new(SDCARD_ROOT))
+                .iter()
+                .map(|p| format!("\"{}\"", p.display()))
+                .collect::<Vec<_>>()
+                .join(","),
+            races_dir_candidates(Path::new(SDCARD_ROOT))
+                .first()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
         )
     }
 }
@@ -900,7 +988,7 @@ fn append_manifest(dir: &Path, line: &str) {
 
 // ------------------------------------------------------------------ 工作线程
 pub fn worker_loop(state: &State, queue: &Queue, sdcard_root: &Path, running: &AtomicBool) {
-    let races_dir: PathBuf = sdcard_root.join(RACES_REL_DIR);
+    let races_dir: PathBuf = pick_races_dir(sdcard_root);
     while running.load(Ordering::Relaxed) {
         let Some(job) = queue.pop_timeout(Duration::from_millis(500)) else { continue };
         if !state.active() {
@@ -975,7 +1063,7 @@ pub fn dispatch(path: &str, req: &str) -> Option<String> {
         "/race-capture/status" => {
             let state = init_once();
             reload_config(state, "status");
-            let races_dir = Path::new(SDCARD_ROOT).join(RACES_REL_DIR);
+            let races_dir = pick_races_dir(Path::new(SDCARD_ROOT));
             let (_, count) = quota_exceeded(&races_dir, &state.config());
             Some(state.status_json(queue().depth(), count))
         }
@@ -988,8 +1076,10 @@ pub fn dispatch(path: &str, req: &str) -> Option<String> {
         }
         "/race-capture/manifest" => {
             let _ = init_once();
-            let manifest = Path::new(SDCARD_ROOT).join(RACES_REL_DIR).join(MANIFEST_NAME);
-            let text = fs::read_to_string(&manifest).unwrap_or_default();
+            let text = races_dir_candidates(Path::new(SDCARD_ROOT))
+                .iter()
+                .find_map(|d| fs::read_to_string(d.join(MANIFEST_NAME)).ok())
+                .unwrap_or_default();
             let lines: Vec<&str> = text
                 .lines()
                 .filter(|l| l.trim_start().starts_with('{'))
@@ -1015,6 +1105,15 @@ mod tests {
         assert!(!parse_config(r#"{"enabled":true}"#).enabled); // 无 mode -> 关
         let c = parse_config(r#"{"enabled":true,"mode":"probe"}"#);
         assert!(c.enabled && c.mode == Mode::Probe);
+    }
+
+    #[test]
+    fn config_candidates_order() {
+        let c = config_candidates(Path::new("/sdcard"));
+        assert_eq!(c.len(), 3);
+        assert!(c[0].to_string_lossy().contains("Android/media/"));
+        assert!(c[1].to_string_lossy().contains("Android/data/"));
+        assert!(c[2].to_string_lossy().ends_with("Download/uma_so/race_capture.json"));
     }
 
     #[test]
