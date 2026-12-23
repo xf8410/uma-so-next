@@ -130,13 +130,14 @@ if "race_capture::note_c2_hooked" not in text:  # 3.32.4: 5a已含note_c1, 尾�
 
     // race_capture 探针 (722, 默认关): 登记 C1 状态; 仅配置开启时装 C2 对照 hook
     crate::race_capture::note_c1_hooked(DECOMPRESS_RESPONSE_ADDR != 0);
-    if crate::race_capture::enabled_config() && !crate::race_capture::c2_hooked() {
+    if crate::race_capture::enabled_config() && crate::race_capture::claim_c2_install() {
         let sim_class = get_class(
             umamusume,
             to_cstr("StandaloneSimulator").as_ptr(),
             to_cstr("RaceSimulateData").as_ptr(),
         );
         if sim_class.is_null() {
+            crate::race_capture::release_c2_install_claim();
             set_hook_status("race_capture.c2", "failed: class_not_found");
         } else {
             let addr = get_method_addr(
@@ -153,19 +154,21 @@ if "race_capture::note_c2_hooked" not in text:  # 3.32.4: 5a已含note_c1, 尾�
                 crate::race_capture::note_c2_hooked(addr);
                 set_hook_status("race_capture.c2", &format!("hooked@0x{:x}", addr));
             } else {
+                crate::race_capture::release_c2_install_claim();
                 set_hook_status("race_capture.c2", "failed: resolve_or_hook");
             }
         }
     }
     // race_capture HUD 采样 (3.32.5): hook HorseRaceInfoReplay.get_RunMotionSpeed,
     // 字段偏移按名解析登记 (find_field_offset 走父类链), 仅配置开启时安装
-    if crate::race_capture::enabled_config() && !crate::race_capture::hud_hooked() {
+    if crate::race_capture::enabled_config() && crate::race_capture::claim_hud_install() {
         let replay_class = get_class(
             umamusume,
             to_cstr("Gallop").as_ptr(),
             to_cstr("HorseRaceInfoReplay").as_ptr(),
         );
         if replay_class.is_null() {
+            crate::race_capture::release_hud_install_claim();
             crate::race_capture::note_hud_install_failed("HorseRaceInfoReplay class_not_found");
             set_hook_status("race_capture.hud", "failed: class_not_found");
         } else {
@@ -203,6 +206,7 @@ if "race_capture::note_c2_hooked" not in text:  # 3.32.4: 5a已含note_c1, 尾�
                 crate::race_capture::note_hud_hooked(addr);
                 set_hook_status("race_capture.hud", &format!("hooked@0x{:x}", addr));
             } else {
+                crate::race_capture::release_hud_install_claim();
                 crate::race_capture::note_hud_install_failed("get_RunMotionSpeed resolve_or_hook failed");
                 set_hook_status("race_capture.hud", "failed: resolve_or_hook");
             }
