@@ -1,6 +1,11 @@
 // race_capture.rs — 小黑板赛道存储探针（722 接线版）
 //
 // 状态: 3.32.4 真机命中实证 (c1=13 c1_race=2 c2=2); 3.32.5 capture 落盘+HUD 采样, 未真机验证, 别用主号。
+// 3.32.7: 脱敏键表修复——首份 race.json 实测 sid/viewer_id/owner_viewer_id/
+//   trainer_name 已是 [REDACTED], 真漏项为 owner_name/owner_trainer_name 与
+//   trained_chara_id 家族 (含 owner_/partner_ 前缀); 前者补入抹除表, 后者改
+//   进程内盐哈希保同文件 join; 字符串内嵌 JSON 递归脱敏; 落盘前全文复核
+//   fail-closed (redact_verify_failed 整场丢弃)。旧 race.json 仍禁止入仓。
 // 3.32.6: 存储/目录候选/网页开关/status/原子写/脱敏机制供 matsuri_frame 复用 (见 docs/MATSURI-FRAME.md)。
 // 方案见 docs/RACE-CAPTURE-PROBE.md（源: PROBE-WIRING.md 2026-12-23）。
 //
@@ -38,7 +43,7 @@ use crate::offsets_722::{CLIENT_VERSION_CODE, CLIENT_VERSION_NAME, EXPECTED_SO_S
 
 /// 编译产物哨兵: CI 在 .so 中检查, 确认 race_capture 真被链入 (防补丁链假账)。
 #[no_mangle]
-pub static URA_RACE_CAPTURE_MARKER: [u8; 19] = *b"ura_race_capture_v3";
+pub static URA_RACE_CAPTURE_MARKER: [u8; 19] = *b"ura_race_capture_v4";
 
 // ------------------------------------------------------------------ 常量
 pub const CHUNK_BYTES: usize = 64 * 1024; // 单块拷贝/写入上限 64KiB
@@ -1069,26 +1074,147 @@ fn b64_encode(data: &[u8]) -> String {
 
 fn is_sensitive_key(k: &str) -> bool {
     let l = k.to_ascii_lowercase();
-    REDACT_KEYS.iter().any(|s| l == *s || l.contains(s))
-        || l.contains("viewer") || l == "trainer_name" || l == "user_name"
+    REDACT_KEYS.iter().any(|s| l == *s || l.contains(s)) || l.contains("viewer")
+}
+
+/// 实例 ID 类键 (3.32.7): trained_chara_id 家族含 owner_/partner_ 前缀变体,
+/// single_mode_chara_id 同理。不抹成统一 [REDACTED] (会断同文件内
+/// race_horse_data <-> trained_chara_array 的 join), 改进程内盐哈希:
+/// 同进程同 ID 同哈希 (join 保留), 盐不落盘、跨进程不可关联,
+/// 小整数 ID 也无法离线枚举反推。0/空/null 表示无此马, 原样保留。
+fn is_hash_id_key(k: &str) -> bool {
+    let l = k.to_ascii_lowercase();
+    HASH_ID_KEYS.iter().any(|s| l.contains(s))
+}
+
+const HASH_ID_KEYS: &[&str] = &["trained_chara_id", "single_mode_chara_id"];
+
+fn hash_salt() -> &'static [u8] {
+    static SALT: OnceLock<Vec<u8>> = OnceLock::new();
+    SALT.get_or_init(|| {
+        let mut buf = vec![0u8; 16];
+        if let Ok(mut f) = fs::File::open("/dev/urandom") {
+            if f.read_exact(&mut buf).is_ok() {
+                return buf;
+            }
+        }
+        // urandom 不可用兜底: 时间+pid 混合 (仍不落盘)
+        let seed = (now_ms() as u64) ^ ((std::process::id() as u64) << 32);
+        for (i, b) in buf.iter_mut().enumerate() {
+            *b = (seed >> ((i % 8) * 8)) as u8 ^ (i as u8).wrapping_mul(0x9e);
+        }
+        buf
+    })
+}
+
+fn hash_id_value(canonical: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(hash_salt());
+    h.update([0u8]);
+    h.update(canonical.as_bytes());
+    let digest = h.finalize();
+    let mut out = String::from("tc:");
+    for b in digest.iter().take(12) {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
 }
 
 pub(crate) fn redact_json_value(v: &mut serde_json::Value) {
+    redact_json_value_depth(v, 0)
+}
+
+fn redact_json_value_depth(v: &mut serde_json::Value, depth: usize) {
     match v {
         serde_json::Value::Object(map) => {
             for (k, val) in map.iter_mut() {
-                if is_sensitive_key(k) {
+                if is_hash_id_key(k) {
+                    let replacement = match &*val {
+                        serde_json::Value::Null => None,
+                        serde_json::Value::Number(n) if n.as_i64() == Some(0) => None,
+                        serde_json::Value::String(t) if t.is_empty() => None,
+                        serde_json::Value::String(t) => Some(hash_id_value(t)),
+                        other => Some(hash_id_value(&other.to_string())),
+                    };
+                    if let Some(r) = replacement {
+                        *val = serde_json::Value::String(r);
+                    }
+                } else if is_sensitive_key(k) {
                     *val = serde_json::Value::String("[REDACTED]".to_string());
                 } else {
-                    redact_json_value(val);
+                    redact_json_value_depth(val, depth);
                 }
             }
         }
         serde_json::Value::Array(arr) => {
-            for val in arr.iter_mut() { redact_json_value(val); }
+            for val in arr.iter_mut() { redact_json_value_depth(val, depth); }
+        }
+        // 字符串内嵌 JSON (3.32.7): 标识藏在 stringified 子包里时
+        // 只走 Object/Array 会整段漏过; 可解析为 Object/Array 的字符串
+        // 递归脱敏后回写, 深度上限防病态嵌套。
+        serde_json::Value::String(t) if depth < 16 => {
+            let trimmed = t.trim_start();
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                if let Ok(mut inner) = serde_json::from_str::<serde_json::Value>(t) {
+                    if inner.is_object() || inner.is_array() {
+                        redact_json_value_depth(&mut inner, depth + 1);
+                        if let Ok(text) = serde_json::to_string(&inner) {
+                            *t = text;
+                        }
+                    }
+                }
+            }
         }
         _ => {}
     }
+}
+
+/// 落盘前全文复核 (3.32.7, fail-closed): 序列化文本中任一敏感键的
+/// 值不是 [REDACTED]/tc:哈希/空/0/null 即判泄漏, 整场丢弃不落盘。
+/// 同时查普通形 "key": 与转义形 \"key\": (内嵌 JSON 未被递归覆盖时兜底)。
+/// race_scenario 为标准 base64 (无引号/冒号/下划线), 不会误报。
+pub(crate) fn verify_redacted_text(text: &str) -> bool {
+    const VERIFY_KEYS: &[&str] = &[
+        "sid", "viewer_id", "owner_viewer_id", "trainer_name",
+        "owner_trainer_name", "owner_name", "user_name", "circle_name",
+        "trained_chara_id", "owner_trained_chara_id",
+        "partner_trained_chara_id", "single_mode_chara_id",
+        "token", "access_token", "refresh_token", "password",
+        "secret", "api_key", "auth", "session", "uid",
+    ];
+    for key in VERIFY_KEYS {
+        for pat in [format!("\"{key}\""), format!("\\\"{key}\\\"")] {
+            let mut from = 0usize;
+            while let Some(rel) = text[from..].find(&pat) {
+                let after = from + rel + pat.len();
+                let rest = text[after..].trim_start();
+                // 键名作为普通字符串值出现时后面不是冒号, 跳过
+                let Some(rest) = rest.strip_prefix(':') else {
+                    from = after;
+                    continue;
+                };
+                let rest = rest.trim_start();
+                let ok = if let Some(r) = rest.strip_prefix("\"").or_else(|| rest.strip_prefix("\\\"")) {
+                    // 字符串值: 取到闭合引号 (转义形闭合为 \\")
+                    let end = r.find("\"").unwrap_or(r.len());
+                    // 转义形闭合 \\" 时 val 尾带反斜杠, 剥掉再比
+                    let val = r[..end].strip_suffix('\\').unwrap_or(&r[..end]);
+                    val == "[REDACTED]" || val.starts_with("tc:") || val.is_empty()
+                } else if rest.starts_with("null") || rest.starts_with("true") || rest.starts_with("false") {
+                    true
+                } else {
+                    // 数值: 只允许 0
+                    let num: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
+                    num == "0" || num == "0.0"
+                };
+                if !ok {
+                    return false;
+                }
+                from = after;
+            }
+        }
+    }
+    true
 }
 
 fn rmpv_to_json(v: &rmpv::Value) -> serde_json::Value {
@@ -1166,6 +1292,9 @@ pub fn extract_capture_json(body: &[u8]) -> Result<String, &'static str> {
     let mut value = body_to_json_value(body).ok_or("body_parse_failed")?;
     redact_json_value(&mut value);
     let text = serde_json::to_string(&value).map_err(|_| "json_serialize_failed")?;
+    if !verify_redacted_text(&text) {
+        return Err("redact_verify_failed");
+    }
     if text.len() > MAX_TOTAL_BYTES {
         return Err("total_too_large");
     }
@@ -1186,9 +1315,13 @@ pub fn validate_section(s: &str) -> Result<(), &'static str> {
 }
 
 // ------------------------------------------------------------------ 脱敏
+// 抹除键表 (3.32.7 补 owner_name/owner_trainer_name/trainer_name/user_name/
+// circle_name; 首份 race.json 实测漏项即 owner_* 两个名字键)。
+// 长键在前: redact_section 子串匹配时先命中完整键名。
 const REDACT_KEYS: &[&str] = &[
-    "viewer_id", "sid", "token", "password", "auth", "session", "secret",
-    "api_key", "access_token", "refresh_token", "uid",
+    "owner_trainer_name", "owner_viewer_id", "owner_name", "trainer_name",
+    "viewer_id", "user_name", "circle_name", "access_token", "refresh_token",
+    "api_key", "password", "session", "secret", "token", "auth", "sid", "uid",
 ];
 
 /// 默认脱敏 (移植 race_store::default_redact 语义): 抹 key=value / "key":"value" /
@@ -1196,36 +1329,58 @@ const REDACT_KEYS: &[&str] = &[
 /// 兜底非保证: 入库前 Muse 侧二次扫描。
 pub fn redact_section(content: &mut String) -> Result<(), &'static str> {
     for key in REDACT_KEYS {
-        let mut search_from = 0usize;
-        loop {
-            // ascii 小写保字节长度, 索引与原文对齐
-            let lower = content.to_ascii_lowercase();
-            let Some(rel) = lower[search_from..].find(key) else { break };
-            let kstart = search_from + rel;
-            let after_key = kstart + key.len();
-            let rest = &content[after_key..];
-            let Some(sep_rel) = rest.find(['=', ':']) else { break };
-            if sep_rel > 4 {
-                search_from = after_key;
-                continue; // key 与分隔符太远, 多半不是键值对
-            }
-            let vstart = after_key + sep_rel + 1;
-            let vrest = &content[vstart..];
-            let lead = vrest.len() - vrest.trim_start_matches([' ', '"', '\'']).len();
-            let vstart = vstart + lead;
-            let vend = content[vstart..]
-                .find(['"', '\'', ',', ' ', '\n', '\r', '}', ']'])
-                .map(|i| vstart + i)
-                .unwrap_or(content.len());
-            if vend > vstart {
-                content.replace_range(vstart..vend, "[REDACTED]");
-                search_from = vstart + "[REDACTED]".len();
-            } else {
-                search_from = after_key;
-            }
-        }
+        redact_section_key(content, key, false);
+    }
+    for key in HASH_ID_KEYS {
+        redact_section_key(content, key, true);
     }
     Ok(())
+}
+
+fn redact_section_key(content: &mut String, key: &str, hash: bool) {
+    let mut search_from = 0usize;
+    loop {
+        // ascii 小写保字节长度, 索引与原文对齐
+        let lower = content.to_ascii_lowercase();
+        let Some(rel) = lower[search_from..].find(key) else { break };
+        let kstart = search_from + rel;
+        let after_key = kstart + key.len();
+        let rest = &content[after_key..];
+        let Some(sep_rel) = rest.find(['=', ':']) else { break };
+        if sep_rel > 4 {
+            search_from = after_key;
+            continue; // key 与分隔符太远, 多半不是键值对
+        }
+        let vstart = after_key + sep_rel + 1;
+        let vrest = &content[vstart..];
+        let lead = vrest.len() - vrest.trim_start_matches([' ', '"', '\'']).len();
+        let quoted = vrest[..lead].contains('"') || vrest[..lead].contains('\'');
+        let vstart = vstart + lead;
+        // 引号值取到闭合引号 (名字可含空格/逗号, 按分隔符截断会漏后半截)
+        let vend = if quoted {
+            content[vstart..]
+                .find(['"', '\''])
+                .map(|i| vstart + i)
+                .unwrap_or(content.len())
+        } else {
+            content[vstart..]
+                .find(['"', '\'', ',', ' ', '\n', '\r', '}', ']'])
+                .map(|i| vstart + i)
+                .unwrap_or(content.len())
+        };
+        if vend > vstart {
+            let raw = content[vstart..vend].to_string();
+            if raw == "[REDACTED]" || raw.starts_with("tc:") || (hash && raw == "0") {
+                search_from = vend;
+                continue;
+            }
+            let replacement = if hash { hash_id_value(&raw) } else { "[REDACTED]".to_string() };
+            content.replace_range(vstart..vend, &replacement);
+            search_from = vstart + replacement.len();
+        } else {
+            search_from = after_key;
+        }
+    }
 }
 
 pub fn redact_capture(cap: &mut Capture) -> Result<(), &'static str> {
@@ -1753,6 +1908,60 @@ mod tests {
         let out = extract_capture_json(&body).unwrap();
         assert!(out.contains("race_scenario"));
         assert!(!out.contains("12345"));
+    }
+
+    #[test]
+    fn capture_json_redacts_owner_names_and_trained_ids() {
+        // 首份 race.json 实测漏项回归: owner_name/owner_trainer_name 明文,
+        // trained_chara_id 家族明文; sid/viewer/trainer 本已抹除一并断言。
+        let out = extract_capture_json(
+            br#"{"data_headers":{"sid":"s3cr3t-sid","viewer_id":987654321},
+                 "data":{"race_horse_data_array":[
+                   {"trainer_name":"AliceTrainer","owner_trainer_name":"Bob Owner",
+                    "owner_viewer_id":111222333,"trained_chara_id":4242,
+                    "owner_trained_chara_id":777,"partner_trained_chara_id":888,
+                    "single_mode_chara_id":999,"chara_id":1001,"skill_id":200011}],
+                  "practice_partner_owner_info_array":[{"owner_name":"Carol Owner"}],
+                  "trained_chara_array":[{"trained_chara_id":4242},{"trained_chara_id":5555}]}}"#,
+        )
+        .unwrap();
+        for leaked in ["s3cr3t-sid", "987654321", "AliceTrainer", "Bob Owner",
+                       "111222333", "Carol Owner", "\"trained_chara_id\":4242",
+                       "\"owner_trained_chara_id\":777", "\"partner_trained_chara_id\":888",
+                       "\"single_mode_chara_id\":999"] {
+            assert!(!out.contains(leaked), "leaked: {leaked} in {out}");
+        }
+        // 同 ID 同哈希 (join 保留), 异 ID 异哈希; 主数据 ID 不动
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let horse = &v["data"]["race_horse_data_array"][0];
+        let h1 = horse["trained_chara_id"].as_str().unwrap();
+        assert!(h1.starts_with("tc:"));
+        assert_eq!(h1, v["data"]["trained_chara_array"][0]["trained_chara_id"].as_str().unwrap());
+        assert_ne!(h1, v["data"]["trained_chara_array"][1]["trained_chara_id"].as_str().unwrap());
+        assert_eq!(horse["chara_id"], 1001);
+        assert_eq!(horse["skill_id"], 200011);
+        assert_eq!(horse["owner_trainer_name"], "[REDACTED]");
+        assert_eq!(v["data"]["practice_partner_owner_info_array"][0]["owner_name"], "[REDACTED]");
+    }
+
+    #[test]
+    fn capture_json_redacts_embedded_string_json() {
+        let out = extract_capture_json(
+            br#"{"race_scenario":"AAAA","entry":"{\"owner_name\":\"Dave Owner\",\"trained_chara_id\":3131}"}"#,
+        )
+        .unwrap();
+        assert!(!out.contains("Dave Owner"), "{out}");
+        assert!(!out.contains("3131"), "{out}");
+    }
+
+    #[test]
+    fn verify_redacted_text_catches_leaks() {
+        assert!(verify_redacted_text(r#"{"owner_name":"[REDACTED]","trained_chara_id":"tc:abc","owner_trained_chara_id":0}"#));
+        assert!(!verify_redacted_text(r#"{"owner_name":"Eve"}"#));
+        assert!(!verify_redacted_text(r#"{"trained_chara_id":4242}"#));
+        assert!(!verify_redacted_text(r#"{"x":"{\"viewer_id\":123}"}"#));
+        // 键名作普通字符串值不误报; base64 段不误报
+        assert!(verify_redacted_text(r#"{"note":"viewer_id","race_scenario":"aGVsbG8="}"#));
     }
 
     #[test]
