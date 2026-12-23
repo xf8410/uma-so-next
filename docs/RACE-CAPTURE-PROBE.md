@@ -86,3 +86,30 @@
 操作：装 3.32.5 -> 进游戏 -> 开 capture-on -> 开 status 看
 active/hud_hooked true -> 跑练习比赛 -> hachimi/races 看 race.json + hud.jsonl。
 别用主号，未真机验证。
+
+## 3.32.7 脱敏键表修复（2026-12-23 夜）
+
+首份真实 race.json（3.32.5，东京 2400 练习赛）全字段扫描更正：
+`sid`×1、`viewer_id`×19、`owner_viewer_id`×53、`trainer_name`×9
+实测值均为 `[REDACTED]`（原报告把非空误计为未脱敏）；
+真漏项为 `owner_name`×5、`owner_trainer_name`×5（非空）与
+`trained_chara_id` 家族（trained×18、owner_trained 非空×10、
+partner_trained×5）。旧 race.json 仍含 owner 名字与原始实例 ID，
+**禁止入仓/外发**，批量采集前必须换 3.32.7。
+
+3.32.7 修复（race_capture.rs，matsuri 帧共用同一脱敏函数）：
+- 抹除键表补 `owner_name`/`owner_trainer_name`/`trainer_name`/
+  `user_name`/`circle_name`（长键在前）；
+- `trained_chara_id` 家族与 `single_mode_chara_id` 改进程内盐哈希
+  `tc:<24hex>`：同进程同 ID 同哈希保同文件 join，盐不落盘、
+  跨进程不可关联、小整数不可枚举反推；0/空/null 原样保留；
+- 字符串内嵌 JSON 递归脱敏（深度上限 16）；
+- 落盘前全文复核 `verify_redacted_text`（普通形+转义形键），
+  任一敏感键值非 `[REDACTED]`/`tc:`/空/0/null 即
+  `redact_verify_failed` 整场丢弃（fail-closed）；
+- 文本段脱敏（redact_section）同步键表，引号值取到闭合引号
+  （名字含空格不漏后半截）；
+- CI 产物哨兵升 `ura_race_capture_v4` 并查
+  `owner_trainer_name`/`owner_name`/`trained_chara_id`/
+  `redact_verify_failed` 字符串真链入 .so。
+未真机验证，别用主号；新采第一份须再做全字段扫描复核后才可入仓。
