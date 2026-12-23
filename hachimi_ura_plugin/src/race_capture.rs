@@ -1,6 +1,7 @@
 // race_capture.rs — 小黑板赛道存储探针（722 接线版）
 //
 // 状态: 3.32.4 真机命中实证 (c1=13 c1_race=2 c2=2); 3.32.5 capture 落盘+HUD 采样, 未真机验证, 别用主号。
+// 3.32.6: 存储/目录候选/网页开关/status/原子写/脱敏机制供 matsuri_frame 复用 (见 docs/MATSURI-FRAME.md)。
 // 方案见 docs/RACE-CAPTURE-PROBE.md（源: PROBE-WIRING.md 2026-12-23）。
 //
 // 设计纪律:
@@ -104,6 +105,45 @@ pub fn pick_races_dir(sdcard_root: &Path) -> PathBuf {
     cands.into_iter().last().unwrap_or_else(|| sdcard_root.join(RACES_REL_DIR))
 }
 
+/// matsuri 育成帧双写目录 (3.32.6, 复用 races 目录候选口径):
+/// 1. Android/media/<pkg>/hachimi/matsuri —— 分区存储下游戏进程可写、
+///    文件管理器/MT 可见, 优先;
+/// 2. Download/uma_so/matsuri —— 约定目录文件桥 (App 盯此目录), 双写兜底。
+/// 两处都尝试原子写, 任一成功即算落盘, status 分别计数。
+pub fn matsuri_dir_candidates(sdcard_root: &Path) -> Vec<PathBuf> {
+    let pkg = current_pkg();
+    vec![
+        sdcard_root.join(format!("Android/media/{pkg}/hachimi/matsuri")),
+        sdcard_root.join("Download/uma_so/matsuri"),
+    ]
+}
+
+/// 同级配置文件候选 (与 race_capture.json 同目录口径, 供 matsuri_frame.json 复用):
+/// hachimi 文件夹优先, 其次 Android/data, 最后 Download。
+pub fn sibling_config_candidates(sdcard_root: &Path, name: &str) -> Vec<PathBuf> {
+    let pkg = current_pkg();
+    vec![
+        sdcard_root.join(format!("Android/media/{pkg}/hachimi/{name}")),
+        sdcard_root.join(format!("Android/data/{pkg}/files/uma_so/{name}")),
+        sdcard_root.join(format!("Download/uma_so/{name}")),
+    ]
+}
+
+/// 网页开关写同级配置 (复用 write_config_file_mode 口径): 只写前两候选
+/// (app 专属目录, 文件归游戏进程所有), 首个成功即返回说明串。
+pub fn write_sibling_config(name: &str, body: &str) -> String {
+    let mut notes: Vec<String> = Vec::new();
+    for cand in sibling_config_candidates(Path::new(SDCARD_ROOT), name).into_iter().take(2) {
+        let dir_ok = cand.parent().map(|d| fs::create_dir_all(d).is_ok()).unwrap_or(false);
+        if dir_ok && fs::write(&cand, body).is_ok() {
+            notes.push(format!("wrote {}", cand.display()));
+            return notes.join("; ");
+        }
+        notes.push(format!("write FAIL {}", cand.display()));
+    }
+    notes.join("; ")
+}
+
 /// 在前两候选目录种 example 文件 (不存在才写, 不覆盖用户文件):
 /// 用户把 race_capture.example.json 改名为 race_capture.json 即开启,
 /// 不必自己建文件/猜路径。example 本身不被读取, 不会自动开启采集。
@@ -132,7 +172,7 @@ fn log_line(msg: &str) {
     crate::flog("race_capture", msg);
 }
 
-fn sha256_hex(data: &[u8]) -> String {
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
     let digest = Sha256::digest(data);
     let mut s = String::with_capacity(64);
     for b in digest.iter() {
@@ -141,11 +181,11 @@ fn sha256_hex(data: &[u8]) -> String {
     s
 }
 
-fn sha256_prefix(data: &[u8]) -> String {
+pub(crate) fn sha256_prefix(data: &[u8]) -> String {
     sha256_hex(data).chars().take(16).collect()
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -297,6 +337,9 @@ impl State {
     pub fn config(&self) -> Config {
         self.config.lock().map(|c| c.clone()).unwrap_or_default()
     }
+    pub fn gate_ok(&self) -> bool {
+        self.gate_ok.load(Ordering::Relaxed)
+    }
     pub fn active(&self) -> bool {
         self.config().enabled
             && self.gate_ok.load(Ordering::Relaxed)
@@ -426,28 +469,7 @@ pub fn reload_config(state: &'static State, reason: &str) {
             });
             log_line("worker thread started");
         }
-        if !state.gate_started.swap(true, Ordering::Relaxed) {
-            if let Ok(mut g) = state.gate_detail.lock() {
-                *g = "hashing libil2cpp.so (gate thread started)".to_string();
-            }
-            std::thread::spawn(|| {
-                if let Some(s) = STATE.get() {
-                    // 3.32.4: 门禁线程 panic 不再永久 pending——
-                    // 捕获后复位 gate_started, 下次 status/probe-on 重试。
-                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        run_hash_gate(s);
-                    }));
-                    if r.is_err() {
-                        s.gate_started.store(false, Ordering::Relaxed);
-                        if let Ok(mut g) = s.gate_detail.lock() {
-                            *g = "hash gate thread PANICKED, will retry on next status".to_string();
-                        }
-                        log_line("hash gate thread panicked, gate_started reset for retry");
-                    }
-                }
-            });
-            log_line("hash gate thread started");
-        }
+        ensure_hash_gate(state);
     } else {
         log_line(&format!(
             "gate SKIP (capture disabled) reason={reason} detail={detail}"
@@ -457,6 +479,48 @@ pub fn reload_config(state: &'static State, reason: &str) {
                 *g = format!("disabled: {detail}");
             }
         }
+    }
+}
+
+/// so 哈希门禁线程 (幂等): race_capture 与 matsuri_frame 共用同一门禁,
+/// matsuri-on 不必连带开启 race capture 也能过门禁 (3.32.6)。
+pub fn ensure_hash_gate(state: &'static State) {
+    if !state.gate_started.swap(true, Ordering::Relaxed) {
+        if let Ok(mut g) = state.gate_detail.lock() {
+            *g = "hashing libil2cpp.so (gate thread started)".to_string();
+        }
+        std::thread::spawn(|| {
+            if let Some(s) = STATE.get() {
+                // 3.32.4: 门禁线程 panic 不再永久 pending——
+                // 捕获后复位 gate_started, 下次 status/probe-on 重试。
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_hash_gate(s);
+                }));
+                if r.is_err() {
+                    s.gate_started.store(false, Ordering::Relaxed);
+                    if let Ok(mut g) = s.gate_detail.lock() {
+                        *g = "hash gate thread PANICKED, will retry on next status".to_string();
+                    }
+                    log_line("hash gate thread panicked, gate_started reset for retry");
+                }
+            }
+        });
+        log_line("hash gate thread started");
+    }
+}
+
+/// 共用门禁是否通过 (哈希 + C1 DecompressResponse 已 hook)。
+pub fn gate_ok() -> bool {
+    STATE.get().map(|s| s.gate_ok()).unwrap_or(false)
+}
+
+/// matsuri-on 时若 C1 未 hook 则重试 sniff 安装 (不要求 race capture 开启)。
+pub fn retry_sniff_install_for_matsuri() {
+    let s = init_once();
+    ensure_hash_gate(s);
+    if !s.c1_hooked.load(Ordering::Relaxed) {
+        log_line("retry install_api_sniff_hooks (matsuri-on but c1 not hooked)");
+        unsafe { crate::install_api_sniff_hooks(); }
     }
 }
 
@@ -801,7 +865,7 @@ thread_local! {
     static IN_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+pub(crate) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() || haystack.len() < needle.len() {
         return false;
     }
@@ -1009,7 +1073,7 @@ fn is_sensitive_key(k: &str) -> bool {
         || l.contains("viewer") || l == "trainer_name" || l == "user_name"
 }
 
-fn redact_json_value(v: &mut serde_json::Value) {
+pub(crate) fn redact_json_value(v: &mut serde_json::Value) {
     match v {
         serde_json::Value::Object(map) => {
             for (k, val) in map.iter_mut() {
@@ -1070,7 +1134,9 @@ fn rmpv_to_json(v: &rmpv::Value) -> serde_json::Value {
 
 /// C1 响应体 -> 脱敏 JSON 全包 (3.32.5)。msgpack 优先, JSON 次之;
 /// 两者都解析失败 fail-closed Err (不落原始二进制, 防 viewer_id 等明文外泄)。
-pub fn extract_capture_json(body: &[u8]) -> Result<String, &'static str> {
+/// 响应体 -> JSON Value (msgpack/JSON 双路, 供 matsuri_frame 复用同一解析口径)。
+/// 解析失败 None (fail-closed, 不落原始二进制)。
+pub(crate) fn body_to_json_value(body: &[u8]) -> Option<serde_json::Value> {
     let mut value = if let Ok(v) = rmpv::decode::read_value(&mut &body[..]) {
         // msgpack 误判防护: 顶层须为 Map/Array 才采信 (JSON 文本首字节
         // '{' 会被 msgpack 读成 fixmap 残缺值, 故 JSON 先行更稳)
@@ -1079,12 +1145,12 @@ pub fn extract_capture_json(body: &[u8]) -> Result<String, &'static str> {
         } else if let Ok(j) = serde_json::from_slice::<serde_json::Value>(body) {
             j
         } else {
-            return Err("body_parse_failed");
+            return None;
         }
     } else if let Ok(j) = serde_json::from_slice::<serde_json::Value>(body) {
         j
     } else {
-        return Err("body_parse_failed");
+        return None;
     };
     // JSON 文本被 msgpack 误读成 Map 的情形: body 以 { 或 [ 开头且 JSON 可解析时以 JSON 为准
     let first = body.iter().find(|b| !b.is_ascii_whitespace());
@@ -1093,6 +1159,11 @@ pub fn extract_capture_json(body: &[u8]) -> Result<String, &'static str> {
             value = j;
         }
     }
+    Some(value)
+}
+
+pub fn extract_capture_json(body: &[u8]) -> Result<String, &'static str> {
+    let mut value = body_to_json_value(body).ok_or("body_parse_failed")?;
     redact_json_value(&mut value);
     let text = serde_json::to_string(&value).map_err(|_| "json_serialize_failed")?;
     if text.len() > MAX_TOTAL_BYTES {
@@ -1251,9 +1322,9 @@ pub fn quota_exceeded(dir: &Path, cfg: &Config) -> (bool, usize) {
     (count >= cfg.max_files || bytes >= cfg.max_total_bytes, count)
 }
 
-fn append_manifest(dir: &Path, line: &str) {
+pub(crate) fn append_manifest(dir: &Path, name: &str, line: &str) {
     // manifest 写失败不删已落盘 txt; 下次以目录扫描对账。
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(dir.join(MANIFEST_NAME)) {
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(dir.join(name)) {
         let _ = writeln!(f, "{line}");
         let _ = f.sync_all();
     }
@@ -1334,6 +1405,7 @@ fn process_capture(job: &Job, races_dir: &Path) -> Result<String, &'static str> 
     write_atomic(races_dir, &filename, &txt)?;
     append_manifest(
         races_dir,
+        MANIFEST_NAME,
         &format!(
             "{{\"file\":\"{}\",\"sha256\":\"{}\",\"bytes\":{},\"body_len\":{},\
              \"body_sha256\":\"{}\",\"keys\":{:?},\"source\":\"c1-capture\",\
