@@ -53,6 +53,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
+      # 上游 AI 引擎版本：与 build-so.yml 的 MATSURI_REV / UMAI_NEXT_REV 保持一致，
+      # 升 AI 时两个 workflow 一起改。未锁 rev 时 --depth 1 会拉上游最新，
+      # 2026-12-23 上游升 0.4.0 后本线 cargo check 直接红（build-so 因锁版仍绿）。
+      MATSURI_REV: 2ea4fecea772ca3f439fab07231ca7130baad5c3   # umaai-matsuri v0.3.0
+      UMAI_NEXT_REV: 2f34bbf46f89731404d7a78b5be5b154608b1ac3  # 对应 umaai_next 子模块
       FEATURE_FLAG: ${{ inputs.matsuri == 'false' && '' || '--features matsuri' }}
       GATE_MODE: ${{ inputs.gate_mode || 'strict' }}
       FESTA: ${{ inputs.festa || 'true' }}
@@ -94,19 +99,26 @@ jobs:
 
       - name: vendor matsuri
         run: |
-          set -e
-          git clone --depth 1 https://github.com/umaai-project/umaai-matsuri.git vendor/matsuri 2>&1 | tee /tmp/vendor.txt
-          cd vendor/matsuri
-          git submodule update --init --depth 1 umaai_next 2>&1 | tee -a /tmp/vendor.txt || {
-            rm -rf umaai_next
-            git clone --depth 1 https://github.com/umaai-project/umaai-next.git umaai_next 2>&1 | tee -a /tmp/vendor.txt
+          set -euo pipefail
+          fetch_pin() {
+            url="$1"; dst="$2"; rev="$3"
+            rm -rf "$dst"
+            git init -q "$dst"
+            git -C "$dst" remote add origin "$url"
+            git -C "$dst" fetch -q --depth 1 origin "$rev"
+            git -C "$dst" checkout -q FETCH_HEAD
+            git -C "$dst" log -1 --format="pinned %H %s"
           }
-          ls crates | tee -a /tmp/vendor.txt
-          ls umaai_next/crates | tee -a /tmp/vendor.txt
+          {
+            fetch_pin https://github.com/umaai-project/umaai-matsuri.git vendor/matsuri "$MATSURI_REV"
+            fetch_pin https://github.com/umaai-project/umaai-next.git vendor/matsuri/umaai_next "$UMAI_NEXT_REV"
+            ls vendor/matsuri/crates
+            ls vendor/matsuri/umaai_next/crates
+          } 2>&1 | tee /tmp/vendor.txt
 
       - name: vendor gamedata
         run: |
-          set -e
+          set -euo pipefail
           rm -rf vendor/gamedata && mkdir -p vendor/gamedata
           for f in constants.json umaDB.json cardDB.json events.json text_data_dict.json manifest.json; do
             if [ -s "vendor/matsuri/data/$f" ]; then
@@ -205,9 +217,14 @@ jobs:
 
       - name: 总装后 cargo check
         run: |
-          set -o pipefail
           cd hachimi_ura_plugin
-          cargo check --color never --target aarch64-linux-android $FEATURE_FLAG 2>&1 | tee /tmp/check.txt | tail -40
+          set +e
+          cargo check --color never --target aarch64-linux-android $FEATURE_FLAG > /tmp/check.txt 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" != "0" ]; then grep -n -A15 '^error' /tmp/check.txt | head -200; fi
+          tail -40 /tmp/check.txt
+          exit $rc
 
       # ---------------------------------------------------------------- festa
       - name: 读取 3.28.16 合并线本地快照
@@ -229,9 +246,14 @@ jobs:
       - name: festa 移植后 check
         if: env.FESTA == 'true'
         run: |
-          set -o pipefail
           cd hachimi_ura_plugin
-          cargo check --color never --target aarch64-linux-android $FEATURE_FLAG 2>&1 | tee /tmp/check-festa.txt | tail -40
+          set +e
+          cargo check --color never --target aarch64-linux-android $FEATURE_FLAG > /tmp/check-festa.txt 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" != "0" ]; then grep -n -A15 '^error' /tmp/check-festa.txt | head -200; fi
+          tail -40 /tmp/check-festa.txt
+          exit $rc
 
       # ---------------------------------------------------------------- 门禁
 
@@ -257,9 +279,14 @@ jobs:
       # ---------------------------------------------------------------- 构建
       - name: cargo build (aarch64-linux-android, release)
         run: |
-          set -o pipefail
           cd hachimi_ura_plugin
-          cargo build --release --color never --target aarch64-linux-android $FEATURE_FLAG 2>&1 | tee /tmp/build.txt | tail -40
+          set +e
+          cargo build --release --color never --target aarch64-linux-android $FEATURE_FLAG > /tmp/build.txt 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" != "0" ]; then grep -n -A15 '^error' /tmp/build.txt | head -200; fi
+          tail -40 /tmp/build.txt
+          exit $rc
 
       - name: 产物自检
         run: |
@@ -379,4 +406,7 @@ jobs:
           git config user.email "ci-bot@users.noreply.github.com"
           git add -A unified/.logs
           git commit -m "ci: 失败自诊 ${GITHUB_SHA:0:8}" || echo "nothing to commit"
-          git push origin HEAD:refs/heads/main
+          case "$GITHUB_REF" in
+            refs/heads/*) git push origin "HEAD:$GITHUB_REF" ;;
+            *) echo "非分支触发（$GITHUB_REF），自诊日志不回推" ;;
+          esac
