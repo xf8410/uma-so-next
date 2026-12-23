@@ -161,12 +161,23 @@ jobs:
           echo "PKG_VERSION=$(grep -m1 '^version' hachimi_ura_plugin/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
 
       # patched: patch44（零风险：只读 signal_guard 状态写进 unified_log，不改兜底行为）
-      - name: signal_guard 接入（ci_patch44，只读）
-        continue-on-error: true
+      # 非门禁信息位（B 类假绿整改）：patch44 为只读探针，失败不阻断出货，
+      # 但必须显式 warning + 写 summary/MANIFEST，不得静默假装已接入。
+      - name: signal_guard 接入（ci_patch44，只读，非门禁信息位）
         run: |
           set -o pipefail
-          python3 unified/ci_patch44.py 2>&1 | tee /tmp/patch44.txt || echo "::warning::ci_patch44 未应用（不影响产物）"
-          grep -aq 'ci_patch44:' hachimi_ura_plugin/src/lib.rs && echo "44=applied" || echo "44=skipped"
+          if python3 unified/ci_patch44.py 2>&1 | tee /tmp/patch44.txt; then
+            echo "ci_patch44 脚本执行成功"
+          else
+            echo "::warning::ci_patch44 未应用（非门禁信息位，不影响产物功能，见 patch44.txt）"
+          fi
+          if grep -aq 'ci_patch44:' hachimi_ura_plugin/src/lib.rs; then
+            echo "44=applied" | tee /tmp/patch44-state.txt
+          else
+            echo "44=skipped" | tee /tmp/patch44-state.txt
+            echo "::warning::signal_guard 未接入（44=skipped，非门禁信息位）"
+          fi
+          echo "- signal_guard ci_patch44: $(cat /tmp/patch44-state.txt)（非门禁信息位）" >> "$GITHUB_STEP_SUMMARY"
 
       # patched: patch45（masterdb 可写通道 /mdb/exec，需 mdb_write.flag）
       - name: mdb 可写通道（ci_patch45）
@@ -207,13 +218,27 @@ jobs:
             grep -aq -- "$k" src/lib.rs || { echo "::error::watch_fault 注入缺失: $k"; exit 1; }
           done
 
-      - name: 顶层同名定义体检（只报告，不阻断）
+      # 非门禁信息位（B 类假绿整改）：体检/清点只报告，失败显式 warning，
+      # 真正的闸门是后续 cargo check / 门禁 / cargo build。
+      - name: 顶层同名定义体检（只报告，非门禁信息位）
         run: |
-          python3 unified/dup_check.py hachimi_ura_plugin/src/lib.rs 2>&1 | tee /tmp/dup.txt || true
-          echo "dup_check 结束（体检不阻断，真正的闸门是 cargo check）"
+          set -o pipefail
+          if python3 unified/dup_check.py hachimi_ura_plugin/src/lib.rs 2>&1 | tee /tmp/dup.txt; then
+            echo "dup_check 结束（只报告，非门禁）"
+          else
+            echo "::warning::dup_check 非零退出（只报告，非门禁，见 dup.txt）"
+          fi
+          echo "- dup_check: 只报告（非门禁信息位）" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 模块清点
-        run: python3 unified/mod_attach.py --list-orphans 2>&1 | tee /tmp/orphans.txt || true
+      - name: 模块清点（只报告，非门禁信息位）
+        run: |
+          set -o pipefail
+          if python3 unified/mod_attach.py --list-orphans 2>&1 | tee /tmp/orphans.txt; then
+            echo "mod_attach 清点结束（只报告，非门禁）"
+          else
+            echo "::warning::mod_attach --list-orphans 非零退出（只报告，非门禁，见 orphans.txt）"
+          fi
+          echo "- mod_attach orphans: 只报告（非门禁信息位）" >> "$GITHUB_STEP_SUMMARY"
 
       - name: 总装后 cargo check
         run: |
@@ -299,9 +324,19 @@ jobs:
           sha256sum "$SO" | tee /tmp/sha.txt
           mkdir -p dist
           cp "$SO" dist/libhachimi_ura-unified-v${PKG_VERSION}-arm64.so
-          for f in gates.txt chain-apply.txt patch42.txt patch43.txt patch44.txt patch45.txt patch46.txt orphans.txt dup.txt; do cp "/tmp/$f" dist/ 2>/dev/null || true; done
-          cp /tmp/gates.json dist/GATES.json 2>/dev/null || true
-          cp unified/.festa/report.md dist/FESTA_REPORT.md 2>/dev/null || true
+          # 必需报告缺失即红（B 类假绿整改）；非门禁信息位报告缺失显式 warning。
+          for f in gates.txt chain-apply.txt patch42.txt patch43.txt patch45.txt patch46.txt; do
+            cp "/tmp/$f" dist/ || { echo "::error::必需报告缺失: /tmp/$f"; exit 1; }
+          done
+          for f in patch44.txt patch44-state.txt orphans.txt dup.txt; do
+            cp "/tmp/$f" dist/ || echo "::warning::非门禁信息位报告缺失: /tmp/$f"
+          done
+          cp /tmp/gates.json dist/GATES.json || { echo "::error::必需报告缺失: /tmp/gates.json"; exit 1; }
+          if [ "$FESTA" = "true" ]; then
+            cp unified/.festa/report.md dist/FESTA_REPORT.md || { echo "::error::festa=true 但 FESTA_REPORT 缺失"; exit 1; }
+          elif [ -f unified/.festa/report.md ]; then
+            cp unified/.festa/report.md dist/FESTA_REPORT.md
+          fi
 
       - name: 产物 watch_fault 链入校验
         run: |
@@ -327,6 +362,8 @@ jobs:
             echo "self_check  : curl -s 127.0.0.1:18765/debug/unified"
             echo "signal_guard: 见 diag.log 里 tag=signal_guard 的行"
             echo "gate_mode   : $GATE_MODE (rc=${gate_rc:-?})"
+            if [ "$GATE_MODE" = "report" ]; then echo "WARNING     : gate_mode=report，非门禁产物，不得与 strict 产物混发"; fi
+            echo "patch44     : $(cat /tmp/patch44-state.txt 2>/dev/null || echo unknown)（非门禁信息位）"
             echo "festa       : ${FESTA}"
             echo "sha256      : $(cut -d' ' -f1 /tmp/sha.txt)"
             echo "size_bytes  : $(stat -c %s dist/libhachimi_ura-unified-v${PKG_VERSION}-arm64.so)"
@@ -354,7 +391,7 @@ jobs:
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
-          name: libhachimi_ura-unified-v${{ env.PKG_VERSION }}-${{ env.commit }}
+          name: libhachimi_ura-unified-v${{ env.PKG_VERSION }}-${{ env.commit }}${{ env.GATE_MODE == 'report' && '-REPORT-NONGATING' || '' }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
