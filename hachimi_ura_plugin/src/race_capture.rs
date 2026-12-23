@@ -1447,7 +1447,49 @@ pub struct HudOffsets {
 static HUD_OFFSETS: Mutex<Option<HudOffsets>> = Mutex::new(None);
 static HUD_LAST_SAMPLE: Mutex<Option<std::collections::HashMap<usize, i64>>> = Mutex::new(None);
 
+/// 3.32.7 开闸门闪退热修: hook 安装防重入。capture-on/status 在 HTTP 线程
+/// 重试 install_api_sniff_hooks, 与初始化线程并发时旧代码靠 hud_hooked
+/// 布尔守卫 (hook 成功后才置位), 两线程可同时 interceptor_hook 同一地址,
+/// trampoline 指向 handler 自身 -> 首帧 (开闸) 无限递归栈溢出闪退。
+/// claim 用 CAS 原子占位, 失败释放可重试。
+static HUD_INSTALL_CLAIM: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static C2_INSTALL_CLAIM: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn claim_hud_install() -> bool {
+    !hud_hooked()
+        && HUD_INSTALL_CLAIM
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+}
+
+pub fn release_hud_install_claim() {
+    HUD_INSTALL_CLAIM.store(false, Ordering::SeqCst);
+}
+
+pub fn claim_c2_install() -> bool {
+    !c2_hooked()
+        && C2_INSTALL_CLAIM
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+}
+
+pub fn release_c2_install_claim() {
+    C2_INSTALL_CLAIM.store(false, Ordering::SeqCst);
+}
+
 pub fn register_hud_offsets(off: HudOffsets) {
+    // 偏移合理性校验: 任一标量偏移不在 [16, 4096] 视为按名解析错位
+    // (substring 兜底误配), 整 HUD 采样禁用, 不拿野偏移直读活对象。
+    let scalar_ok = [off.hp, off.max_hp, off.distance, off.lane_distance,
+                     off.last_speed, off.phase, off.cur_order]
+        .iter()
+        .all(|&o| (16..=4096).contains(&o));
+    if !scalar_ok {
+        note_hud_install_failed("hud offsets out of range, sampling disabled");
+        return;
+    }
     if let Ok(mut g) = HUD_OFFSETS.lock() {
         *g = Some(off);
     }
@@ -1536,8 +1578,24 @@ fn fmt_opt_f32(v: Option<f32>) -> String {
     }
 }
 
+thread_local! {
+    static IN_HUD_HANDLER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// get_RunMotionSpeed hook: (this, MethodInfo*) -> f32。先透传, 后采样。
 pub extern "C" fn run_motion_speed_hook_handler(this: usize, method_info: usize) -> f32 {
+    // 3.32.7: 重入熔断。若历史双重 hook 使 trampoline 指回本 handler,
+    // 重入直接返回 0, 不无限递归栈溢出带崩游戏 (开闸首帧闪退)。
+    let reentered = IN_HUD_HANDLER.with(|c| c.replace(true));
+    if reentered {
+        return 0.0;
+    }
+    let result = run_motion_speed_inner(this, method_info);
+    IN_HUD_HANDLER.with(|c| c.set(false));
+    result
+}
+
+fn run_motion_speed_inner(this: usize, method_info: usize) -> f32 {
     let result = unsafe {
         let trampoline = crate::interceptor_get_trampoline(run_motion_speed_hook_handler as usize);
         if trampoline == 0 {
@@ -1575,7 +1633,21 @@ pub extern "C" fn run_motion_speed_hook_handler(this: usize, method_info: usize)
                         Err(_) => None,
                     };
                     let Some(off) = off else { return };
-                    let used = read_used_skill_ids(this, &off);
+                    // 3.32.7 开闸门闪退热修: 不再深层解引用
+                    // _skillManager->_usedSkillIdList->_items 指针链。
+                    // 开闸瞬间 SkillManager/List 可能未初始化或偏移误配,
+                    // 非空对齐的野指针直读即段错误, catch_unwind 拦不住。
+                    // used_skill_ids 暂空, 技能发动以 C1 赛道包事件为准;
+                    // 待真机 status 回传偏移对账后再恢复。
+                    let _ = read_used_skill_ids; // 保留函数供后续恢复
+                    let used: Vec<i32> = Vec::new();
+                    // 开闸未就绪守卫: hp/max_hp 不合理不采样 (对象未初始化)
+                    let hp = read_f32_at(this, off.hp);
+                    let max_hp = read_f32_at(this, off.max_hp);
+                    match (hp, max_hp) {
+                        (Some(h), Some(m)) if m > 0.0 && h >= 0.0 && h <= m * 1.5 => {}
+                        _ => return,
+                    }
                     let line = format!(
                         "{{\"type\":\"hud\",\"t_ms\":{},\"horse\":\"{}\",\"d\":{},\"lane\":{},\"sp\":{},\"rms\":{},\"hp\":{},\"max_hp\":{},\"ord\":{},\"ph\":{},\"used_skill_ids\":{:?}}}",
                         now,
