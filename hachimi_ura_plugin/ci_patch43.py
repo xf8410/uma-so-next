@@ -83,8 +83,43 @@ if "race_capture::on_decompress_response_ptr" not in text:
     text = text.replace(anchor, repl, 1)
     changed.append("c1 observer")
 
+# --- 5a. install_api_sniff_hooks 改 pub(crate) + 早退登记 (3.32.4) ---
+# hash_ok=true 但 c1/c2=false 定案: 登记只在函数尾部, 早退点全在尾部之前。
+if "pub(crate) unsafe fn install_api_sniff_hooks" not in text:
+    anchor = "unsafe fn install_api_sniff_hooks() {"
+    if text.count(anchor) != 1:
+        sys.exit(f"anchor not unique: install_api_sniff_hooks sig ({text.count(anchor)})")
+    text = text.replace(anchor, "pub(crate) unsafe fn install_api_sniff_hooks() {", 1)
+    changed.append("sniff pub(crate)")
+if "note_sniff_early_return" not in text:
+    # all_hooked 早退: 登记 c1; 已开启且 c2 未装则落穿尾部装 C2, 不早退
+    anchor = """    if all_hooked {
+        return;
+    }"""
+    if text.count(anchor) != 1:
+        sys.exit(f"anchor not unique: all_hooked early return ({text.count(anchor)})")
+    repl = """    if all_hooked {
+        crate::race_capture::note_c1_hooked(true);
+        if !crate::race_capture::enabled_config() || crate::race_capture::c2_hooked() {
+            return;
+        }
+        // 已开启且 C2 未装: 落穿到尾部装 C2 (各 hook 有 ADDR==0 守卫)
+    }"""
+    text = text.replace(anchor, repl, 1)
+    for tag, old in [
+        ("api_null", '        set_hook_status("sniff", "failed: api_null");\n        return;'),
+        ("interceptor_unavailable", '        set_hook_status("sniff", "failed: interceptor_unavailable");\n        return;'),
+        ("image_not_found", '        set_hook_status("sniff", "failed: image_not_found");\n        return;'),
+        ("httphelper_class_not_found", '        set_hook_status("sniff", "failed: httphelper_class_not_found");\n        return;'),
+    ]:
+        if text.count(old) != 1:
+            sys.exit(f"anchor not unique: sniff early return {tag} ({text.count(old)})")
+        text = text.replace(old, old.replace("return;",
+            f'crate::race_capture::note_sniff_early_return("{tag}");\n        return;'), 1)
+    changed.append("sniff early-return notes + all_hooked fallthrough")
+
 # --- 5. install_api_sniff_hooks 尾部：C1 登记 + C2 按名安装（仅配置开启）---
-if "race_capture::note_c1_hooked" not in text:
+if "race_capture::note_c2_hooked" not in text:  # 3.32.4: 5a已含note_c1, 尾部注入以note_c2为判据
     anchor = "    }\n}\n\n// ★ v3.24.2: Story event choice hook"
     if text.count(anchor) != 1:
         sys.exit(f"anchor not unique: install_api_sniff_hooks tail ({text.count(anchor)})")

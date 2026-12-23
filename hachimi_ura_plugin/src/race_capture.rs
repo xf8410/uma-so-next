@@ -252,6 +252,7 @@ pub struct State {
     pub c1_hooked: AtomicBool,
     pub c2_hooked: AtomicBool,
     pub gate_detail: Mutex<String>,
+    pub sniff_detail: Mutex<String>,
     pub runtime_disabled: AtomicBool, // 18765 临时关 / 熔断
     pub consec_failures: AtomicUsize,
     pub c1_hits: AtomicU64,      // 观察到的全部响应
@@ -273,6 +274,7 @@ impl State {
             c1_hooked: AtomicBool::new(false),
             c2_hooked: AtomicBool::new(false),
             gate_detail: Mutex::new("pending".to_string()),
+            sniff_detail: Mutex::new("install_api_sniff_hooks tail not reached yet".to_string()),
             runtime_disabled: AtomicBool::new(false),
             consec_failures: AtomicUsize::new(0),
             c1_hits: AtomicU64::new(0),
@@ -317,7 +319,7 @@ impl State {
             "{{\"enabled\":{},\"mode\":\"{}\",\"active\":{},\"gate_ok\":{},\"hash_ok\":{},\
              \"c1_hooked\":{},\"c2_hooked\":{},\"gate_detail\":\"{}\",\"runtime_disabled\":{},\
              \"c1_hits\":{},\"c1_race_hits\":{},\"c2_hits\":{},\"dropped\":{},\"written\":{},\
-             \"queue_depth\":{},\"races_files\":{},\"client\":\"{}/{}\",\"config_detail\":\"{}\",\
+             \"queue_depth\":{},\"races_files\":{},\"client\":\"{}/{}\",\"gate_started\":{},\"worker_started\":{},\"sniff_detail\":\"{}\",\"config_detail\":\"{}\",\
              \"config_paths\":[{}],\"races_dir\":\"{}\"}}",
             self.config().enabled,
             if self.config().mode == Mode::Capture { "capture" } else { "probe" },
@@ -337,6 +339,10 @@ impl State {
             races_files,
             CLIENT_VERSION_CODE,
             CLIENT_VERSION_NAME,
+            self.gate_started.load(Ordering::Relaxed),
+            self.worker_started.load(Ordering::Relaxed),
+            self.sniff_detail.lock().map(|d| d.clone()).unwrap_or_default()
+                .replace('\\', "\\\\").replace('"', "\\\""),
             self.config_detail.lock().map(|d| d.clone()).unwrap_or_default()
                 .replace('\\', "\\\\").replace('"', "\\\""),
             config_candidates(Path::new(SDCARD_ROOT))
@@ -406,9 +412,23 @@ pub fn reload_config(state: &'static State, reason: &str) {
             log_line("worker thread started");
         }
         if !state.gate_started.swap(true, Ordering::Relaxed) {
+            if let Ok(mut g) = state.gate_detail.lock() {
+                *g = "hashing libil2cpp.so (gate thread started)".to_string();
+            }
             std::thread::spawn(|| {
                 if let Some(s) = STATE.get() {
-                    run_hash_gate(s);
+                    // 3.32.4: 门禁线程 panic 不再永久 pending——
+                    // 捕获后复位 gate_started, 下次 status/probe-on 重试。
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run_hash_gate(s);
+                    }));
+                    if r.is_err() {
+                        s.gate_started.store(false, Ordering::Relaxed);
+                        if let Ok(mut g) = s.gate_detail.lock() {
+                            *g = "hash gate thread PANICKED, will retry on next status".to_string();
+                        }
+                        log_line("hash gate thread panicked, gate_started reset for retry");
+                    }
                 }
             });
             log_line("hash gate thread started");
@@ -452,6 +472,7 @@ pub fn web_enable_probe() -> String {
     state.runtime_disabled.store(false, Ordering::Relaxed);
     let wrote = write_config_file(true);
     reload_config(state, "web-probe-on");
+    retry_sniff_install_if_needed();
     log_line(&format!("web probe-on {wrote} enabled={}", state.config().enabled));
     format!(
         "{{\"ok\":true,\"enabled\":{},\"mode\":\"probe\",\"wrote\":\"{}\",\
@@ -495,10 +516,34 @@ pub fn note_c1_hooked(hooked: bool) {
         s.config().enabled,
         s.active()
     ));
-    if !hooked {
-        if let Ok(mut g) = s.gate_detail.lock() {
-            *g = "c1 DecompressResponse NOT hooked (addr=0/resolve fail)".to_string();
-        }
+    if let Ok(mut d) = s.sniff_detail.lock() {
+        *d = if hooked {
+            "c1 DecompressResponse hooked".to_string()
+        } else {
+            "c1 DecompressResponse NOT hooked (addr=0/resolve fail)".to_string()
+        };
+    }
+}
+
+/// sniff 安装早退登记 (3.32.4): 早退点在探针尾部登记之前,
+/// 不登记则 c1/c2 永远 false 且 status 看不出卡在哪。
+pub fn note_sniff_early_return(where_: &str) {
+    let s = init_once();
+    if let Ok(mut d) = s.sniff_detail.lock() {
+        *d = format!("install_api_sniff_hooks early return: {where_}");
+    }
+    log_line(&format!("sniff early return: {where_} c1_hooked={}",
+        s.c1_hooked.load(Ordering::Relaxed)));
+}
+
+/// enabled 但 c1 未登记时重试 sniff 安装 (3.32.4)。
+/// 18765 线程调用 install_api_sniff_hooks 与既有 /api/sniff/toggle 同先例;
+/// 函数内各 hook 均有 ADDR==0 守卫, 重入不重复 hook。
+pub fn retry_sniff_install_if_needed() {
+    let s = init_once();
+    if s.config().enabled && !s.c1_hooked.load(Ordering::Relaxed) {
+        log_line("retry install_api_sniff_hooks (enabled but c1 not hooked)");
+        unsafe { crate::install_api_sniff_hooks(); }
     }
 }
 
@@ -1117,6 +1162,7 @@ pub fn dispatch(path: &str, req: &str) -> Option<String> {
         "/race-capture/status" => {
             let state = init_once();
             reload_config(state, "status");
+            retry_sniff_install_if_needed();
             let races_dir = pick_races_dir(Path::new(SDCARD_ROOT));
             let (_, count) = quota_exceeded(&races_dir, &state.config());
             Some(state.status_json(queue().depth(), count))
