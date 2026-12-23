@@ -391,6 +391,11 @@ pub fn reload_config(state: &'static State, reason: &str) {
         ));
     }
     if cfg.enabled {
+        if let Ok(mut g) = state.gate_detail.lock() {
+            if g.starts_with("disabled:") {
+                *g = "pending".to_string();
+            }
+        }
         if !state.worker_started.swap(true, Ordering::Relaxed) {
             let _ = queue();
             std::thread::spawn(|| {
@@ -418,6 +423,55 @@ pub fn reload_config(state: &'static State, reason: &str) {
             }
         }
     }
+}
+
+/// 网页开关写配置 (3.32.3): 插件自己把 race_capture.json 写进
+/// hachimi 文件夹 (Android/media/<pkg>/hachimi/, MT管理器可见、无需root),
+/// 文件归游戏进程所有, 下次启动必可读。用户不用建文件/找路径。
+/// 只写前两候选 (app 专属目录), 不写 Download (分区存储他人文件问题)。
+fn write_config_file(enabled: bool) -> String {
+    let body = format!("{{\"enabled\":{},\"mode\":\"probe\"}}\n", enabled);
+    let mut notes: Vec<String> = Vec::new();
+    for cand in config_candidates(Path::new(SDCARD_ROOT)).into_iter().take(2) {
+        let dir_ok = cand.parent().map(|d| fs::create_dir_all(d).is_ok()).unwrap_or(false);
+        if dir_ok && fs::write(&cand, &body).is_ok() {
+            notes.push(format!("wrote {}", cand.display()));
+            return notes.join("; ");
+        }
+        notes.push(format!("write FAIL {}", cand.display()));
+    }
+    notes.join("; ")
+}
+
+/// GET /race-capture/probe-on 一步开启 probe (仅 probe, capture 不走网页):
+/// 写 config 到 hachimi 文件夹 + 立即重读生效 (起 worker/门禁线程)。
+/// C2 对照 hook 只在启动期按配置安装, 故开启后重启一次游戏最完整;
+/// 不重启 C1 观察者也会在门禁通过后生效。
+pub fn web_enable_probe() -> String {
+    let state = init_once();
+    state.runtime_disabled.store(false, Ordering::Relaxed);
+    let wrote = write_config_file(true);
+    reload_config(state, "web-probe-on");
+    log_line(&format!("web probe-on {wrote} enabled={}", state.config().enabled));
+    format!(
+        "{{\"ok\":true,\"enabled\":{},\"mode\":\"probe\",\"wrote\":\"{}\",\
+         \"next\":\"restart game once, then open /race-capture/status\"}}",
+        state.config().enabled,
+        wrote.replace('"', "\\\"")
+    )
+}
+
+/// GET /race-capture/probe-off 一步关闭并持久化 (写 enabled:false)。
+pub fn web_disable_probe() -> String {
+    let state = init_once();
+    let wrote = write_config_file(false);
+    reload_config(state, "web-probe-off");
+    log_line(&format!("web probe-off {wrote}"));
+    format!(
+        "{{\"ok\":true,\"enabled\":{},\"wrote\":\"{}\"}}",
+        state.config().enabled,
+        wrote.replace('"', "\\\"")
+    )
 }
 
 pub fn enabled_config() -> bool {
@@ -1067,6 +1121,8 @@ pub fn dispatch(path: &str, req: &str) -> Option<String> {
             let (_, count) = quota_exceeded(&races_dir, &state.config());
             Some(state.status_json(queue().depth(), count))
         }
+        "/race-capture/probe-on" => Some(web_enable_probe()),
+        "/race-capture/probe-off" => Some(web_disable_probe()),
         "/race-capture/disable" => {
             if !req.starts_with("POST ") {
                 return Some("{\"ok\":false,\"error\":\"POST required\"}".to_string());

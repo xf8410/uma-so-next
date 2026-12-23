@@ -39,6 +39,8 @@ if '"/race-capture/status"' not in text:
         '    "/update/status",\n'
         '    "/race-capture/status",\n'
         '    "/race-capture/disable",\n'
+        '    "/race-capture/probe-on",\n'
+        '    "/race-capture/probe-off",\n'
         '    "/race-capture/manifest",\n'
         '];'
     )
