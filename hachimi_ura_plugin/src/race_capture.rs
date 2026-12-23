@@ -25,7 +25,7 @@
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -35,7 +35,7 @@ use crate::offsets_722::{CLIENT_VERSION_CODE, CLIENT_VERSION_NAME, EXPECTED_SO_S
 
 /// 编译产物哨兵: CI 在 .so 中检查, 确认 race_capture 真被链入 (防补丁链假账)。
 #[no_mangle]
-pub static URA_RACE_CAPTURE_MARKER: [u8; 19] = *b"ura_race_capture_v1";
+pub static URA_RACE_CAPTURE_MARKER: [u8; 19] = *b"ura_race_capture_v2";
 
 // ------------------------------------------------------------------ 常量
 pub const CHUNK_BYTES: usize = 64 * 1024; // 单块拷贝/写入上限 64KiB
@@ -140,15 +140,35 @@ pub fn parse_config(text: &str) -> Config {
 }
 
 pub fn load_config(sdcard_root: &Path) -> Config {
-    match fs::read_to_string(sdcard_root.join(CONFIG_REL_PATH)) {
-        Ok(text) => parse_config(&text),
-        Err(_) => Config::default(),
+    load_config_detail(sdcard_root).0
+}
+
+/// 读配置并返回可观测细节 (3.32.2): 读失败不再无声落默认,
+/// detail 进 status.config_detail 与 ura.log, 一眼区分没文件/没权限/解析关。
+pub fn load_config_detail(sdcard_root: &Path) -> (Config, String) {
+    let path = sdcard_root.join(CONFIG_REL_PATH);
+    match fs::read_to_string(&path) {
+        Ok(text) => {
+            let cfg = parse_config(&text);
+            let detail = format!(
+                "read ok {} bytes={} enabled={} mode={:?}",
+                path.display(), text.len(), cfg.enabled, cfg.mode
+            );
+            (cfg, detail)
+        }
+        Err(e) => (
+            Config::default(),
+            format!("read FAIL {} kind={:?} err={}", path.display(), e.kind(), e),
+        ),
     }
 }
 
 // ------------------------------------------------------------------ 全局状态
 pub struct State {
-    pub config: Config,
+    pub config: Mutex<Config>,
+    pub config_detail: Mutex<String>,
+    pub worker_started: AtomicBool,
+    pub gate_started: AtomicBool,
     pub gate_ok: AtomicBool,          // so 哈希 + C1 hook 门禁
     pub hash_ok: AtomicBool,
     pub c1_hooked: AtomicBool,
@@ -166,7 +186,10 @@ pub struct State {
 impl State {
     pub fn new(config: Config) -> Self {
         State {
-            config,
+            config: Mutex::new(config),
+            config_detail: Mutex::new("not loaded yet".to_string()),
+            worker_started: AtomicBool::new(false),
+            gate_started: AtomicBool::new(false),
             gate_ok: AtomicBool::new(false),
             hash_ok: AtomicBool::new(false),
             c1_hooked: AtomicBool::new(false),
@@ -181,8 +204,11 @@ impl State {
             written: AtomicU64::new(0),
         }
     }
+    pub fn config(&self) -> Config {
+        self.config.lock().map(|c| c.clone()).unwrap_or_default()
+    }
     pub fn active(&self) -> bool {
-        self.config.enabled
+        self.config().enabled
             && self.gate_ok.load(Ordering::Relaxed)
             && !self.runtime_disabled.load(Ordering::Relaxed)
     }
@@ -213,9 +239,9 @@ impl State {
             "{{\"enabled\":{},\"mode\":\"{}\",\"active\":{},\"gate_ok\":{},\"hash_ok\":{},\
              \"c1_hooked\":{},\"c2_hooked\":{},\"gate_detail\":\"{}\",\"runtime_disabled\":{},\
              \"c1_hits\":{},\"c1_race_hits\":{},\"c2_hits\":{},\"dropped\":{},\"written\":{},\
-             \"queue_depth\":{},\"races_files\":{},\"client\":\"{}/{}\"}}",
-            self.config.enabled,
-            if self.config.mode == Mode::Capture { "capture" } else { "probe" },
+             \"queue_depth\":{},\"races_files\":{},\"client\":\"{}/{}\",\"config_detail\":\"{}\"}}",
+            self.config().enabled,
+            if self.config().mode == Mode::Capture { "capture" } else { "probe" },
             self.active(),
             self.gate_ok.load(Ordering::Relaxed),
             self.hash_ok.load(Ordering::Relaxed),
@@ -232,6 +258,8 @@ impl State {
             races_files,
             CLIENT_VERSION_CODE,
             CLIENT_VERSION_NAME,
+            self.config_detail.lock().map(|d| d.clone()).unwrap_or_default()
+                .replace('\\', "\\\\").replace('"', "\\\""),
         )
     }
 }
@@ -248,32 +276,64 @@ fn queue() -> &'static Queue {
 /// 调用点: install_api_sniff_hooks 尾部 / 18765 dispatch。观察者不触发初始化,
 /// 未初始化时直接 no-op, 游戏线程零 IO。
 pub fn init_once() -> &'static State {
-    STATE.get_or_init(|| {
-        let cfg = load_config(Path::new(SDCARD_ROOT));
+    let state = STATE.get_or_init(|| State::new(Config::default()));
+    reload_config(state, "init");
+    state
+}
+
+/// 配置重读 (3.32.2): OnceLock 只读一次是真机 enabled:false 的主嫌疑——
+/// init 时机早于文件就绪/进程未真正重启都会把默认关缓存到进程结束。
+/// 现在 init / status 访问 / note_c1_hooked 都重读本地文件 (只读本地,
+/// 不开远程 enable); 每次结果打日志, enabled 转真时补起 worker+门禁线程。
+pub fn reload_config(state: &'static State, reason: &str) {
+    let (cfg, detail) = load_config_detail(Path::new(SDCARD_ROOT));
+    let changed = {
+        let mut cur = match state.config.lock() { Ok(c) => c, Err(_) => return };
+        let changed = cur.enabled != cfg.enabled || cur.mode != cfg.mode;
+        *cur = cfg.clone();
+        changed
+    };
+    if let Ok(mut d) = state.config_detail.lock() {
+        *d = detail.clone();
+    }
+    if changed || reason != "status" {
         log_line(&format!(
-            "init enabled={} mode={:?} client={}/{} (default off; gate pending)",
-            cfg.enabled, cfg.mode, CLIENT_VERSION_CODE, CLIENT_VERSION_NAME
+            "config reload ({reason}) enabled={} mode={:?} client={}/{} detail={}",
+            cfg.enabled, cfg.mode, CLIENT_VERSION_CODE, CLIENT_VERSION_NAME, detail
         ));
-        let state = State::new(cfg);
-        if state.config.enabled {
+    }
+    if cfg.enabled {
+        if !state.worker_started.swap(true, Ordering::Relaxed) {
             let _ = queue();
             std::thread::spawn(|| {
                 if let Some(s) = STATE.get() {
                     worker_loop(s, queue(), Path::new(SDCARD_ROOT), &WORKER_RUNNING);
                 }
             });
+            log_line("worker thread started");
+        }
+        if !state.gate_started.swap(true, Ordering::Relaxed) {
             std::thread::spawn(|| {
                 if let Some(s) = STATE.get() {
                     run_hash_gate(s);
                 }
             });
+            log_line("hash gate thread started");
         }
-        state
-    })
+    } else {
+        log_line(&format!(
+            "gate SKIP (capture disabled) reason={reason} detail={detail}"
+        ));
+        if let Ok(mut g) = state.gate_detail.lock() {
+            if *g == "pending" {
+                *g = format!("disabled: {detail}");
+            }
+        }
+    }
 }
 
 pub fn enabled_config() -> bool {
-    init_once().config.enabled
+    init_once().config().enabled
 }
 
 pub fn c2_hooked() -> bool {
@@ -284,6 +344,20 @@ pub fn note_c1_hooked(hooked: bool) {
     let s = init_once();
     s.c1_hooked.store(hooked, Ordering::Relaxed);
     s.refresh_gate();
+    // 门禁失败出声 (3.32.2): c1 未 hook 不再只留 status 里一个 false。
+    log_line(&format!(
+        "c1 hooked={} gate_ok={} hash_ok={} enabled={} active={}",
+        hooked,
+        s.gate_ok.load(Ordering::Relaxed),
+        s.hash_ok.load(Ordering::Relaxed),
+        s.config().enabled,
+        s.active()
+    ));
+    if !hooked {
+        if let Ok(mut g) = s.gate_detail.lock() {
+            *g = "c1 DecompressResponse NOT hooked (addr=0/resolve fail)".to_string();
+        }
+    }
 }
 
 pub fn note_c2_hooked(addr: usize) {
@@ -316,41 +390,117 @@ fn run_hash_gate(state: &State) {
     ));
 }
 
+fn hash_file_range(f: &mut fs::File, offset: u64, len: u64) -> Option<String> {
+    f.seek(SeekFrom::Start(offset)).ok()?;
+    let mut hasher = Sha256::new();
+    let mut left = len;
+    let mut buf = [0u8; CHUNK_BYTES];
+    while left > 0 {
+        let want = left.min(CHUNK_BYTES as u64) as usize;
+        let n = f.read(&mut buf[..want]).ok()?;
+        if n == 0 { return None; }
+        hasher.update(&buf[..n]);
+        left -= n as u64;
+    }
+    let mut hex = String::with_capacity(64);
+    for b in hasher.finalize().iter() {
+        hex.push_str(&format!("{:02x}", b));
+    }
+    Some(hex)
+}
+
+/// 在 apk (zip) 内找 lib/arm64-v8a/libil2cpp.so 条目并哈希 (3.32.2)。
+/// 分包 .so 为直接映射要求, 条目应为 stored (method=0) 未压缩;
+/// deflated 条目无解压依赖可用, 如实返回 detail 不假装验过。
+fn hash_libil2cpp_in_apk(apk_path: &str) -> Option<(String, String)> {
+    let mut f = fs::File::open(apk_path).ok()?;
+    let file_len = f.metadata().ok()?.len();
+    // EOCD: 尾部最多 64KiB+22 找签名 PK\x05\x06
+    let tail_len = file_len.min(65_557);
+    f.seek(SeekFrom::Start(file_len - tail_len)).ok()?;
+    let mut tail = vec![0u8; tail_len as usize];
+    f.read_exact(&mut tail).ok()?;
+    let eocd = tail.windows(4).rposition(|w| w == &b"PK\x05\x06"[..])?;
+    let rd16 = |b: &[u8], o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
+    let rd32 = |b: &[u8], o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as u64;
+    let cd_size = rd32(&tail, eocd + 12);
+    let cd_off = rd32(&tail, eocd + 16);
+    if cd_off + cd_size > file_len || cd_size > (64 << 20) {
+        return None;
+    }
+    f.seek(SeekFrom::Start(cd_off)).ok()?;
+    let mut cd = vec![0u8; cd_size as usize];
+    f.read_exact(&mut cd).ok()?;
+    let mut i = 0usize;
+    while i + 46 <= cd.len() {
+        if &cd[i..i + 4] != &b"PK\x01\x02"[..] { break; }
+        let method = rd16(&cd, i + 10);
+        let comp_size = rd32(&cd, i + 20);
+        let name_len = rd16(&cd, i + 28);
+        let extra_len = rd16(&cd, i + 30);
+        let comment_len = rd16(&cd, i + 32);
+        let local_off = rd32(&cd, i + 42);
+        let name = String::from_utf8_lossy(&cd[i + 46..(i + 46 + name_len).min(cd.len())]).to_string();
+        if name.ends_with("libil2cpp.so") {
+            if method != 0 {
+                return Some((format!("{apk_path}!{name}"), format!("deflated-method{method}-unverifiable")));
+            }
+            // local header: 30 字节 + name + extra 后才是数据
+            let mut lh = [0u8; 30];
+            f.seek(SeekFrom::Start(local_off)).ok()?;
+            f.read_exact(&mut lh).ok()?;
+            if &lh[0..4] != &b"PK\x03\x04"[..] { return None; }
+            let data_off = local_off + 30 + rd16(&lh, 26) as u64 + rd16(&lh, 28) as u64;
+            let hex = hash_file_range(&mut f, data_off, comp_size)?;
+            return Some((format!("{apk_path}!{name}"), hex));
+        }
+        i += 46 + name_len + extra_len + comment_len;
+    }
+    None
+}
+
 fn hash_libil2cpp() -> Option<(String, String)> {
     let maps = fs::read_to_string("/proc/self/maps").ok()?;
     let mut seen: Vec<String> = Vec::new();
+    let mut apk_candidates: Vec<String> = Vec::new();
     for line in maps.lines() {
-        if !line.contains("libil2cpp.so") {
-            continue;
-        }
-        // maps 行尾为路径 (可能含空格, 取第一个 '/' 起)
         let Some(idx) = line.find('/') else { continue };
         let path = line[idx..].trim().trim_end_matches(" (deleted)").to_string();
         if seen.contains(&path) {
             continue;
         }
         seen.push(path.clone());
-        if !path.ends_with(".so") {
-            continue; // apk 内映射, 文件哈希不可验
-        }
-        if let Ok(mut f) = fs::File::open(&path) {
-            let mut hasher = Sha256::new();
-            let mut buf = [0u8; CHUNK_BYTES];
-            loop {
-                match f.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => hasher.update(&buf[..n]),
-                    Err(_) => return None,
+        if path.contains("libil2cpp.so") && path.ends_with(".so") {
+            if let Ok(mut f) = fs::File::open(&path) {
+                if let Ok(meta) = f.metadata() {
+                    if let Some(hex) = hash_file_range(&mut f, 0, meta.len()) {
+                        return Some((path, hex));
+                    }
                 }
             }
-            let digest = hasher.finalize();
-            let mut hex = String::with_capacity(64);
-            for b in digest.iter() {
-                hex.push_str(&format!("{:02x}", b));
-            }
-            return Some((path, hex));
+        }
+        // apk 内映射: maps 路径只到 .apk, 不含 libil2cpp.so 字样,
+        // 旧过滤 (contains libil2cpp.so) 必然漏掉, 这是门禁必挂的根因之一。
+        if path.ends_with(".apk") {
+            apk_candidates.push(path);
         }
     }
+    let mut mismatch: Option<(String, String)> = None;
+    for apk in &apk_candidates {
+        if let Some((path, hex)) = hash_libil2cpp_in_apk(apk) {
+            if hex == EXPECTED_SO_SHA256 {
+                return Some((path, hex));
+            }
+            mismatch = Some((path, hex));
+        }
+    }
+    if let Some(m) = mismatch {
+        return Some(m);
+    }
+    log_line(&format!(
+        "hash gate: no libil2cpp.so file/apk entry found, apk_candidates={}",
+        apk_candidates.len()
+    ));
     None
 }
 
@@ -757,7 +907,7 @@ pub fn worker_loop(state: &State, queue: &Queue, sdcard_root: &Path, running: &A
             continue; // 关采集后队列残留直接丢弃
         }
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            match state.config.mode {
+            match state.config().mode {
                 Mode::Probe => {
                     // 冒烟版: 只打长度+哈希+键名, 不落盘任何内容。
                     log_line(&format!(
@@ -769,7 +919,7 @@ pub fn worker_loop(state: &State, queue: &Queue, sdcard_root: &Path, running: &A
                     state.note_success();
                 }
                 Mode::Capture => {
-                    let (over, _) = quota_exceeded(&races_dir, &state.config);
+                    let (over, _) = quota_exceeded(&races_dir, &state.config());
                     if over {
                         log_line("quota exceeded: capture stopped (files kept)");
                         state.runtime_disabled.store(true, Ordering::Relaxed);
@@ -824,8 +974,9 @@ pub fn dispatch(path: &str, req: &str) -> Option<String> {
     match path {
         "/race-capture/status" => {
             let state = init_once();
+            reload_config(state, "status");
             let races_dir = Path::new(SDCARD_ROOT).join(RACES_REL_DIR);
-            let (_, count) = quota_exceeded(&races_dir, &state.config);
+            let (_, count) = quota_exceeded(&races_dir, &state.config());
             Some(state.status_json(queue().depth(), count))
         }
         "/race-capture/disable" => {

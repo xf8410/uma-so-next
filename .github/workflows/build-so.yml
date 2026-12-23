@@ -197,7 +197,7 @@ jobs:
           set -e
           SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
           ls -l "$SO"
-          for k in "URA_WATCH_FAULT_MARKER" "ura_watch_fault_v1" "URA_RACE_CAPTURE_MARKER" "ura_race_capture_v1" "race_scenario" "race-capture/status"; do
+          for k in "URA_WATCH_FAULT_MARKER" "ura_watch_fault_v1" "URA_RACE_CAPTURE_MARKER" "ura_race_capture_v2" "race_scenario" "race-capture/status"; do
             grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 watch_fault 哨兵 $k"; exit 1; }
             echo "OK $k"
           done
