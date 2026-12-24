@@ -319,7 +319,8 @@ pub fn load_config_detail(sdcard_root: &Path) -> (Config, String) {
     match text {
         Some(text) => {
             let cfg = parse_config(&text);
-            (cfg, format!("{detail} enabled={} mode={:?}", cfg.enabled, cfg.mode))
+            let detail = format!("{detail} enabled={} mode={:?}", cfg.enabled, cfg.mode);
+            (cfg, detail)
         }
         None => (Config::default(), detail),
     }
