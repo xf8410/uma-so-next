@@ -888,7 +888,7 @@ extern "C" fn race_ff_hook(mode: i32, mi: *mut c_void) -> f32 {
         SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed);
         return ts_value().clamp(4.0, TS_HARD_CAP);
     }
-    let tramp = interceptor_get_trampoline(race_ff_hook as usize);
+    let tramp = unsafe { interceptor_get_trampoline(race_ff_hook as usize) };
     if tramp == 0 { return 1.0; }
     let orig: unsafe extern "C" fn(i32, *mut c_void) -> f32 = unsafe { std::mem::transmute(tramp) };
     unsafe { orig(mode, mi) }
@@ -906,7 +906,7 @@ macro_rules! cyspring_hook { ($name:ident) => {
 cyspring_hook!(cyspring_updater_hook);
 cyspring_hook!(cyspring_controller_hook);
 extern "C" fn audience_hook(this: *mut c_void, active: i32, mi: *mut c_void) {
-    let tramp = interceptor_get_trampoline(audience_hook as usize);
+    let tramp = unsafe { interceptor_get_trampoline(audience_hook as usize) };
     if tramp == 0 { return; }
     let orig: unsafe extern "C" fn(*mut c_void, i32, *mut c_void) = unsafe { std::mem::transmute(tramp) };
     let a = if TS_ON.load(Ordering::Relaxed) { SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed); 0 } else { active };
@@ -925,20 +925,20 @@ lipsync_hook!(lipsync_hook_fn);
 lipsync_hook!(mini_lipsync_hook_fn);
 extern "C" fn particle_render_hook(this: *mut c_void, cam: *mut c_void, mi: *mut c_void) {
     if TS_ON.load(Ordering::Relaxed) { SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed); return; }
-    let tramp = interceptor_get_trampoline(particle_render_hook as usize);
+    let tramp = unsafe { interceptor_get_trampoline(particle_render_hook as usize) };
     if tramp == 0 { return; }
     let orig: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) = unsafe { std::mem::transmute(tramp) };
     unsafe { orig(this, cam, mi) }
 }
 extern "C" fn image_effect_hook(this: *mut c_void, mi: *mut c_void) -> i32 {
     if TS_ON.load(Ordering::Relaxed) { SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed); return 0; }
-    let tramp = interceptor_get_trampoline(image_effect_hook as usize);
+    let tramp = unsafe { interceptor_get_trampoline(image_effect_hook as usize) };
     if tramp == 0 { return 1; }
     let orig: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32 = unsafe { std::mem::transmute(tramp) };
     unsafe { orig(this, mi) }
 }
 extern "C" fn effect_pool_hook(this: *mut c_void, max: i32, mi: *mut c_void) {
-    let tramp = interceptor_get_trampoline(effect_pool_hook as usize);
+    let tramp = unsafe { interceptor_get_trampoline(effect_pool_hook as usize) };
     if tramp == 0 { return; }
     let orig: unsafe extern "C" fn(*mut c_void, i32, *mut c_void) = unsafe { std::mem::transmute(tramp) };
     let m = if TS_ON.load(Ordering::Relaxed) { SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed); 1 } else { max };
