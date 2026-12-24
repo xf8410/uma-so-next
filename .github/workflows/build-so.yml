@@ -322,4 +322,6 @@ jobs:
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "SO $TAG" --notes "auto"
           gh release upload "$TAG" "/tmp/$OUT" -R "$GITHUB_REPOSITORY" --clobber
-          sha256sum "/tmp/$OUT"
+          cp "/tmp/$OUT" /tmp/libhachimi_ura.so
+          gh release upload "$TAG" /tmp/libhachimi_ura.so -R "$GITHUB_REPOSITORY" --clobber
+          sha256sum "/tmp/$OUT" /tmp/libhachimi_ura.so

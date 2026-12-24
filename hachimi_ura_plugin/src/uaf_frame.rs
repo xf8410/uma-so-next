@@ -1,4 +1,4 @@
-// uaf_frame.rs — UAF (scenario 7 / Sport) 育成帧生产者 (3.32.9, 722/2.34.0)
+// uaf_frame.rs — UAF (scenario 7 / Sport) 育成帧生产者 (3.32.10, 722/2.34.0)
 //
 // 目标: 把 UAF 引擎帧原子写到约定目录, 供同机 UAF 手机版 App 盯目录
 // 读帧 (文件桥, 不用 18765 传帧、不联网)。帧协议见 uma-uaf-mobile
@@ -25,12 +25,15 @@
 //     win_command_id_array -> uaf_winHistory[75];
 //     item_id_array 中 id=6 的个数 -> uaf_xiangtanRemain
 //     (722: 咨询道具 AVAILABLE_ITEM_ID=6, 每份一次)。
-//   * 来源/语义未证实的键不映射、不填默认值: lianghua_outgoingUsed、
-//     lianghua_outgoingStage、uaf_rankGainIncreased、uaf_buffActivated、
-//     uaf_buffNum、personDistribution 一律缺席, 原始段原样保留在
-//     raw_scenario (sport_data_set/home_info/chara 子集, 脱敏后落盘),
-//     供首帧对账。App 侧帧齐全校验会因此拒绝决策 (fail-closed),
-//     本生产者不假装帧已可决策; status/manifest 明示 mapped/missing。
+//   * 3.32.10 首帧对账后补映射 (真机 frame-t1-5 + App 日志):
+//     personDistribution=home 当前五槽 training_partner_array
+//     (1..=6 卡组位转 0..=5, 102/103/111 非卡编码, 未知 id 不映射);
+//     buffActivated=三色等级总和/50 档, buffNum=effected_stance_array
+//     按 stance_id 百位 genre 汇总 remain_count (master stance 实物);
+//     lianghua=evaluation story_step/is_outing (无凉花卡 0/0);
+//     rankGainIncreased=上回合未训练, 跨帧比较 turn/等级, 中途首帧
+//     无证据不映射; persons=evaluation 羁绊 + tips partner hint。
+//     原始段仍保留 raw_scenario 供对账, missing 逐帧明示。
 //   * 缺关键段整帧拒绝不写假帧: chara_info/sport_data_set 缺失、
 //     scenario_id!=7、turn 越界、support_card_array 非 6 张、
 //     training_array 非 15 项全覆盖、颜色来源冲突、脱敏复核不过。
@@ -73,15 +76,7 @@ const MAX_QUEUE_BYTES: usize = 32 << 20;
 const MAX_FRAME_BYTES: usize = 2 << 20;
 /// 咨询道具 id (722 SingleModeScenarioSportDefine AVAILABLE_ITEM_ID=6)。
 const XIANGTAN_ITEM_ID: i64 = 6;
-/// 引擎协议键中本版不映射、只保留 raw 的清单 (语义/来源未证实)。
-const UNMAPPED_KEYS: &[&str] = &[
-    "lianghua_outgoingUsed",
-    "lianghua_outgoingStage",
-    "uaf_rankGainIncreased",
-    "uaf_buffActivated",
-    "uaf_buffNum",
-    "personDistribution",
-];
+/// 3.32.10 起缺段按实物逐项派生, 派生不了的进 missing 明示。
 
 fn log_line(msg: &str) {
     crate::flog("uaf_frame", msg);
@@ -157,6 +152,8 @@ pub struct State {
     pub last_mapped: Mutex<String>,
     pub last_missing: Mutex<String>,
     pub last_frame_hash: Mutex<String>,
+    /// 跨帧 rankGain 证据: (turn, 三色等级, 该帧 rankGain)
+    pub prev_frame: Mutex<Option<(i64, [i64; 15], Option<bool>)>>,
 }
 
 impl State {
@@ -183,6 +180,7 @@ impl State {
             last_mapped: Mutex::new(String::new()),
             last_missing: Mutex::new(String::new()),
             last_frame_hash: Mutex::new(String::new()),
+            prev_frame: Mutex::new(None),
         }
     }
     pub fn enabled(&self) -> bool {
@@ -450,6 +448,7 @@ fn sport_command(command_id: i64) -> Option<(i64, i64)> {
 pub struct Assembled {
     pub frame: serde_json::Value,
     pub turn: i64,
+    pub levels: [i64; 15],
     pub mapped: Vec<&'static str>,
     pub missing: Vec<&'static str>,
 }
@@ -460,6 +459,7 @@ pub fn assemble_frame(
     chara: &serde_json::Value,
     sport: &serde_json::Value,
     home: Option<&serde_json::Value>,
+    rank_gain: Option<bool>,
 ) -> Result<Assembled, String> {
     let scenario_id = get_i64(chara, "scenario_id").ok_or("scenario_id_missing")?;
     if scenario_id != 7 {
@@ -628,8 +628,122 @@ pub fn assemble_frame(
         None => missing.push("uaf_xiangtanRemain"),
     }
 
-    // 未证实键: 不映射不填默认, 原始段保留 raw_scenario 供对账。
-    missing.extend_from_slice(UNMAPPED_KEYS);
+
+    // 3.32.10 首帧对账补映射（见文件头口径；派生不了进 missing）
+    let level_vals: [i64; 15] = levels.map(|x| x.unwrap_or(0));
+    {
+        let act: Vec<i64> = (0..3)
+            .map(|c| (level_vals[c * 5..c * 5 + 5].iter().sum::<i64>() / 50).min(10))
+            .collect();
+        frame.insert("uaf_buffActivated".into(), serde_json::json!(act));
+        mapped.push("uaf_buffActivated");
+    }
+    match sport.get("effected_stance_array").and_then(|x| x.as_array()) {
+        Some(stances) => {
+            let mut num = [0i64; 3];
+            let mut ok = true;
+            for st in stances {
+                match (get_i64(st, "stance_id"), get_i64(st, "remain_count")) {
+                    (Some(id), Some(remain))
+                        if (1..=3).contains(&(id / 100))
+                            && (1..=10).contains(&(id % 100))
+                            && remain >= 0 =>
+                    {
+                        num[(id / 100 - 1) as usize] += remain;
+                    }
+                    _ => { ok = false; break; }
+                }
+            }
+            if ok {
+                frame.insert("uaf_buffNum".into(), serde_json::json!(num));
+                mapped.push("uaf_buffNum");
+            } else { missing.push("uaf_buffNum"); }
+        }
+        None => missing.push("uaf_buffNum"),
+    }
+    // personDistribution + persons hint
+    let home_cmds: Vec<serde_json::Value> = home
+        .and_then(|h| h.get("command_info_array"))
+        .and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    {
+        let mut rows: [Option<Vec<i64>>; 5] = Default::default();
+        let mut ok = true;
+        for item in &home_cmds {
+            let Some(cid) = get_i64(item, "command_id") else { continue };
+            let Some((_, target)) = sport_command(cid) else { continue };
+            let Some(partners) = item.get("training_partner_array").and_then(|x| x.as_array())
+            else { ok = false; break };
+            let mut row = Vec::new();
+            for pid in partners {
+                match pid.as_i64() {
+                    Some(1..=6) => row.push(pid.as_i64().unwrap() - 1),
+                    Some(102) | Some(103) | Some(111) => row.push(pid.as_i64().unwrap()),
+                    _ => { ok = false; break; }
+                }
+            }
+            if !ok { break; }
+            rows[(target - 1) as usize] = Some(row);
+        }
+        if ok && rows.iter().all(Option::is_some) {
+            frame.insert("personDistribution".into(),
+                serde_json::json!(rows.into_iter().map(Option::unwrap).collect::<Vec<_>>()));
+            mapped.push("personDistribution");
+        } else { missing.push("personDistribution"); }
+    }
+    let evals: Vec<serde_json::Value> = chara.get("evaluation_info_array")
+        .and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    {
+        let pos = card_ids.iter().position(|id| *id == 30188 || *id == 10104);
+        let (used, stage) = match pos {
+            None => (0, 0),
+            Some(i) => match evals.iter().find(|e| get_i64(e, "target_id") == Some(i as i64 + 1)) {
+                Some(ev) => {
+                    let used = get_i64(ev, "story_step").unwrap_or(-1);
+                    let outing = get_i64(ev, "is_outing").unwrap_or(0);
+                    (used, if used > 0 || outing != 0 { 2 } else { 0 })
+                }
+                None => (-1, -1),
+            },
+        };
+        if (0..=5).contains(&used) {
+            frame.insert("lianghua_outgoingUsed".into(), serde_json::json!(used));
+            frame.insert("lianghua_outgoingStage".into(), serde_json::json!(stage));
+            mapped.push("lianghua_outgoingUsed");
+            mapped.push("lianghua_outgoingStage");
+        } else {
+            missing.push("lianghua_outgoingUsed");
+            missing.push("lianghua_outgoingStage");
+        }
+    }
+    match rank_gain.or(if turn <= 1 { Some(false) } else { None }) {
+        Some(flag) => {
+            frame.insert("uaf_rankGainIncreased".into(), serde_json::json!(flag));
+            mapped.push("uaf_rankGainIncreased");
+        }
+        None => missing.push("uaf_rankGainIncreased"),
+    }
+    if !evals.is_empty() {
+        let mut hints = [false; 6];
+        for item in &home_cmds {
+            if let Some(tips) = item.get("tips_event_partner_array").and_then(|x| x.as_array()) {
+                for pid in tips {
+                    if let Some(1..=6) = pid.as_i64() {
+                        hints[(pid.as_i64().unwrap() - 1) as usize] = true;
+                    }
+                }
+            }
+        }
+        let persons: Vec<serde_json::Value> = (1..=6i64).map(|target| {
+            let friendship = evals.iter()
+                .find(|e| get_i64(e, "target_id") == Some(target))
+                .and_then(|e| get_i64(e, "evaluation")).unwrap_or(0);
+            serde_json::json!({"friendship": friendship,
+                "is_hint": hints[(target - 1) as usize]})
+        }).collect();
+        frame.insert("persons".into(), serde_json::json!(persons));
+        mapped.push("persons");
+    }
+    // 原始段保留 raw_scenario 供对账。
     let mut raw = serde_json::Map::new();
     raw.insert("sport_data_set".to_string(), sport.clone());
     if let Some(h) = home {
@@ -654,6 +768,7 @@ pub fn assemble_frame(
     Ok(Assembled {
         frame: serde_json::Value::Object(frame),
         turn,
+        levels: level_vals,
         mapped,
         missing,
     })
@@ -858,8 +973,39 @@ fn process_job(state: &State, job: &Job) {
     if let Some(sid) = get_i64(chara, "scenario_id") {
         state.last_scenario_id.store(sid, Ordering::Relaxed);
     }
-    match assemble_frame(chara, sport, home) {
+    // 跨帧 rankGain: 与上一已组装帧比 turn/等级 (同回合沿用,
+    // turn+1 且等级未涨=上回合未训练, 涨了=训练过, 跳回合未知)
+    let cur_turn = get_i64(chara, "turn").unwrap_or(-1);
+    let rank_gain = {
+        let prev = state.prev_frame.lock().ok().and_then(|g| *g);
+        match prev {
+            Some((pt, _, flag)) if pt == cur_turn => flag,
+            Some((pt,plevels,_)) if pt + 1 == cur_turn => {
+                // 本帧等级在 assemble 内校验; 此处先粗读 training_array
+                let mut cur = [0i64; 15]; let mut ok = true;
+                if let Some(arr) = sport.get("training_array").and_then(|x| x.as_array()) {
+                    for t in arr {
+                        match (get_i64(t,"command_id"), get_i64(t,"sport_rank")) {
+                            (Some(cid), Some(rank)) => match sport_command(cid) {
+                                Some((c,tg)) => cur[((c-1)*5+(tg-1)) as usize] = rank,
+                                None => ok = false,
+                            },
+                            _ => ok = false,
+                        }
+                    }
+                } else { ok = false; }
+                if ok { Some(cur == plevels) } else { None }
+            }
+            _ => None,
+        }
+    };
+    match assemble_frame(chara, sport, home, rank_gain) {
         Ok(assembled) => {
+            if let Ok(mut g) = state.prev_frame.lock() {
+                *g = Some((assembled.turn, assembled.levels,
+                    assembled.frame.get("uaf_rankGainIncreased")
+                        .and_then(|x| x.as_bool())));
+            }
             let mapped: Vec<&str> = assembled.mapped.clone();
             let missing: Vec<&str> = assembled.missing.clone();
             write_frame(
@@ -1043,7 +1189,7 @@ mod tests {
 
     #[test]
     fn assemble_maps_known_keeps_raw() {
-        let a = assemble_frame(&chara(7), &sport(), None).unwrap();
+        let a = assemble_frame(&chara(7), &sport(), None, Some(true)).unwrap();
         assert_eq!(a.turn, 32);
         assert_eq!(a.frame["baseGame"]["scenarioId"], 7);
         assert_eq!(a.frame["baseGame"]["cardId"].as_array().unwrap().len(), 6);
@@ -1054,30 +1200,31 @@ mod tests {
         assert_eq!(win.len(), 75);
         assert_eq!(win[0], 1);
         assert_eq!(win[14], 1);
-        // 未证实键不映射, 原始段保留
-        assert!(a.frame.get("uaf_buffNum").is_none());
+        // 3.32.10: buff 由 stance/等级派生; 无 home 时人头进 missing
+        assert_eq!(a.frame["uaf_buffNum"], serde_json::json!([2, 0, 0]));
+        assert_eq!(a.frame["uaf_buffActivated"], serde_json::json!([2, 2, 2]));
         assert!(a.frame.get("personDistribution").is_none());
         assert!(a.frame["raw_scenario"]["sport_data_set"]["effected_stance_array"].is_array());
-        assert!(a.missing.contains(&"uaf_buffNum"));
+        assert!(a.missing.contains(&"personDistribution"));
     }
 
     #[test]
     fn assemble_rejects_wrong_scenario_and_missing_key_section() {
         assert_eq!(
-            assemble_frame(&chara(15), &sport(), None).err().unwrap(),
+            assemble_frame(&chara(15), &sport(), None, None).err().unwrap(),
             "scenario_not_7:15"
         );
         let mut s = sport();
         s["training_array"] = serde_json::json!([]);
         assert_eq!(
-            assemble_frame(&chara(7), &s, None).err().unwrap(),
+            assemble_frame(&chara(7), &s, None, None).err().unwrap(),
             "training_array_not_15"
         );
     }
 
     #[test]
     fn frame_text_redacts_owner() {
-        let a = assemble_frame(&chara(7), &sport(), None).unwrap();
+        let a = assemble_frame(&chara(7), &sport(), None, Some(true)).unwrap();
         let text = frame_text(&a.frame).unwrap();
         assert!(!text.contains("999"));
         assert!(text.contains("raw_scenario"));

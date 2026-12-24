@@ -1,4 +1,4 @@
-# UAF 育成帧生产者（3.32.9，722/2.34.0）
+# UAF 育成帧生产者（3.32.10，722/2.34.0）
 
 UAF（scenario 7 / Sport）育成帧的 so 侧生产者：
 `hachimi_ura_plugin/src/uaf_frame.rs`，由 `ci_patch45.py` 接进 lib.rs
@@ -35,15 +35,16 @@ UAF（scenario 7 / Sport）育成帧的 so 侧生产者：
 | `uaf_winHistory[75]` | `competition_result_array` 在场才映射：compe_type 1..=5 五届序（master `single_mode_sport_competition`）× win_command_id_array 标胜 |
 | `uaf_xiangtanRemain` | `item_id_array` 中咨询道具 id=6 的个数（722 `AVAILABLE_ITEM_ID=6`，每份一次），>3 拒绝 |
 
-未映射（语义/来源未证实，不填默认值）：`lianghua_outgoingUsed`、
-`lianghua_outgoingStage`、`uaf_rankGainIncreased`、
-`uaf_buffActivated`、`uaf_buffNum`、`personDistribution`。
-原始段原样保留在帧内 `raw_scenario`
-（`sport_data_set` / `home_info` / chara 子集
-evaluation/guest_outing/training_level/chara_effect/skill_tips/
-support_card 数组），供首帧对账定映射。**因此本版帧过不了 App
-帧齐全校验、不会出推荐**（App fail-closed 拒绝决策），这是明示
-缺口，不假装已通；status/manifest 的 `mapped`/`missing` 逐帧明示。
+3.32.10 首帧对账补映射（真机 frame-t1-5 + App 日志实物）：
+`personDistribution`=home 当前五槽 training_partner_array
+（1..=6 转卡组位 0..=5，102/103/111 非卡编码，未知 id 不映射）；
+`uaf_buffActivated`=三色等级总和/50 档、`uaf_buffNum`=
+effected_stance_array 按 stance_id 百位 genre 汇总 remain_count；
+`lianghua_*`=evaluation story_step/is_outing（无凉花卡 0/0）；
+`uaf_rankGainIncreased`=上回合未训练，跨帧比 turn/等级
+（中途首帧无证据进 missing，App 同步可由 raw 派生其余段）；
+`persons`=evaluation 羁绊 + tips partner hint。
+原始段仍保留 `raw_scenario`，status/manifest 逐帧明示 mapped/missing。
 
 缺关键段整帧拒绝不写假帧：chara_info/sport_data_set 缺失、
 scenario_id≠7、turn 不在 0..=77、support_card_array 非 6 张、
@@ -79,15 +80,14 @@ skillHints, raw_scenario}` 并递归脱敏
 
 ## 真机冒烟（小号，未真机验证别用主号）
 
-1. 装 3.32.9 → 进游戏 → 浏览器开 `127.0.0.1:18765/uaf-on`
+1. 装 3.32.10 → 进游戏 → 浏览器开 `127.0.0.1:18765/uaf-on`
    → 开 `/uaf/status` 看 `active=true`、`gate_ok=true`；
 2. 小号开一局 UAF（scenario 7）推进几回合；
 3. 看 status `candidates/written/written_scenario_7` 增长，
    文件管理器查
    `Android/media/jp.co.cygames.umamusume/hachimi/uaf/frame-t*.json`
    与 `Download/uma_so/uaf/` 双写是否齐，`last_mapped` 是否含
-   baseGame/uaf_trainingLevel，`last_missing` 应含 lianghua/buff/
-   personDistribution（本版预期）；
+   baseGame/uaf_trainingLevel，`last_missing` 应为空（中途首帧 rankGain 除外）；
 4. 若 `written=0` 看 `last_error` 与 `rejects.jsonl` 的
    reason/keys 回报（首帧对账材料，不要改校验口径硬凑）；
 5. 帧文件回传后先核 raw_scenario 定 lianghua/buff/person 映射，
@@ -100,6 +100,6 @@ skillHints, raw_scenario}` 并递归脱敏
 - command_info_array 当前槽颜色口径、competition_result_array
   五届序、item_id_array 咨询计数均按 722/master 实物推导，
   未经真机首帧对账证实；raw_scenario 保留即为对账输入。
-- lianghua/buff/personDistribution 映射未定，帧暂不可决策。
+- lianghua stage1（已点击待解锁）与 stage0 在服务端字段上暂不可分，统一 stage0；is_outing/story_step>0 记 stage2。
 - build-unified-so 线不含 race/matsuri/uaf 生产者（同现状），
   UAF 帧只在 build-so 产物中。
