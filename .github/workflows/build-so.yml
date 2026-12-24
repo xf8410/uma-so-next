@@ -304,9 +304,24 @@ jobs:
           fi
           TAG="${{ inputs.with_matsuri == 'false' && 'builds-lite' || 'builds' }}"
           OUT="libhachimi_ura-${VER}-${GITHUB_SHA:0:8}.so"
+          FIXED="libhachimi_ura.so"
           cp target/aarch64-linux-android/release/libhachimi_ura.so "/tmp/$OUT"
+          # 固定名与带版本名必须是同一文件: 用户下载后不用再删版本号改名。
+          cp "/tmp/$OUT" "/tmp/$FIXED"
+          cmp "/tmp/$OUT" "/tmp/$FIXED"
           cd /tmp
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "SO $TAG" --notes "auto"
-          gh release upload "$TAG" "/tmp/$OUT" -R "$GITHUB_REPOSITORY" --clobber
-          sha256sum "/tmp/$OUT"
+          # 固定名只跟 main / tag 发布走, 分支构建不覆盖固定名下载入口。
+          if [ "${GITHUB_REF}" = "refs/heads/main" ] || [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            gh release upload "$TAG" "/tmp/$OUT" "/tmp/$FIXED" -R "$GITHUB_REPOSITORY" --clobber
+            sha256sum "/tmp/$OUT" "/tmp/$FIXED"
+            # 回读远端 digest, 两资产哈希不一致就让发布步失败, 不留假固定名。
+            DIGESTS="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+              --jq ".assets[] | select(.name == \"$OUT\" or .name == \"$FIXED\") | .digest")"
+            echo "$DIGESTS"
+            test "$(echo "$DIGESTS" | sort -u | wc -l)" = "1" || { echo "::error::固定名与带版本名远端 digest 不一致"; exit 1; }
+          else
+            gh release upload "$TAG" "/tmp/$OUT" -R "$GITHUB_REPOSITORY" --clobber
+            sha256sum "/tmp/$OUT"
+          fi
