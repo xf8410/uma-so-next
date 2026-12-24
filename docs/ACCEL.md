@@ -50,8 +50,9 @@
   开启前快照、关闭还原；无快照时关闭不乱改用户设置。
 - HTTP 线程只翻开关并投递主线程回调，设置读写与 hook 安装在主线程/
   游戏线程；方法按名解析，解析不到 fail-closed，不猜 RVA/偏移。
-- hook 在 accel 关闭时全部透传原函数；旧 timescale/duration3f
-  加速钩子不复活。
+- hook 在 accel 关闭时全部透传原函数。倍率加速是独立开关
+  `/speed-on|off`（默认关，系数语义），见 `docs/SPEED.md`；
+  duration3f 死钩已删、端点 deprecated。
 
 ## 真机验证清单（小号）
 

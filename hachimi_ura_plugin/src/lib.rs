@@ -651,21 +651,33 @@ fn flog_tail(max_lines: usize) -> String {
     lines[start..].join("\n")
 }
 
-// ===== 播放倍率加速（剧情 Timeline / 训练 cut）=====
-// 全部是 static 纯函数，只返回倍率，不改总时长、不改调用时序
+// ===== 播放倍率加速 v3（3.32.14 接线修正，依据 NEST-STORY / NEST-TRAINING / NEST-UI）=====
+// 语义：speed_x.txt = 系数 k（在官方值之上再乘），不是绝对倍率，不再常数替换。
+//   结果 = min(硬顶10, max(orig, orig*k))，永不慢于官方；
+//   orig>=10 时原样透传（训练长 cut 官方 2L 本身可超 10，钳它反而减速，硬顶只顶插件增量）。
+//   官方 orig：剧情本体 8 / GrandLive 6 / event·race wipe 2 / 非高速 1；
+//   训练 cut 2*cutLength（X4 压到 0.5s，乘 k 后墙钟 0.5/k）；继承等 cut 3；Tag 2/1；比赛快进 x4 档 4。
+//   默认 k=1.5 安全档，阶梯 1.5->2->3，k 钳 [1,4]；旧 speed_x.txt 写 5/10 会被钳到 4，须按新语义重写。
+// 剧情真入口：StoryTimelineController.GetTimeScaleByHighSpeedType(bool,bool) private static，
+//   签名 (i32,i32,MethodInfo*)->f32。旧 StoryViewController 两钩已删：无参只驱动选项 UI
+//   （按钮 Flash/单选等待），带参重载 0 调用方死钩；且 find_method_addr 忽略参数个数，
+//   两重载会解析到同一地址重复装钩。只在 GotoBlock/档位刷新时重算，block 中途改 k 不生效。
+// GetHighSpeedPlayDuration 钩已删：722 零调用方死函数，旧时长文件一并退役
+//   （/api/speed/duration3f 端点保留 deprecated 提示，不再装钩）。
+// 注：push_loop 内旧「加速功能已停用」注释是 ci_patch12 锚点原文，勿改（CI 应用后自删）。
 static TS_ON: AtomicBool = AtomicBool::new(false);
 static TS_HITS: AtomicU64 = AtomicU64::new(0);
+static STORY_TS_HITS: AtomicU64 = AtomicU64::new(0);
+static TAG_TS_HITS: AtomicU64 = AtomicU64::new(0);
 static TS_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static TS_LAST_READ: AtomicU64 = AtomicU64::new(0);
-static mut ORIG_TS_STORY0: [u8; 16] = [0; 16];
-static mut ORIG_TS_STORY1: [u8; 16] = [0; 16];
-static mut ORIG_TS_CUT_LEN: [u8; 16] = [0; 16];
-static mut ORIG_TS_CUT0: [u8; 16] = [0; 16];
-const TS_DEFAULT: f32 = 2.0; // 防闪退阶梯默认安全档2倍，硬顶10倍
-const TS_HARD_CAP: f32 = 10.0;
-pub static URA_SPEED_MARKER: [u8; 12] = *b"ura_speed_v2";
+const TS_DEFAULT: f32 = 1.5; // 系数默认安全档
+const TS_COEF_CAP: f32 = 4.0; // 系数上限（训练墙钟下限 0.5/4=0.125s）
+const TS_HARD_CAP: f32 = 10.0; // 总倍率硬顶（插件增量口径，见上）
+const DOTWEEN_CAP: f32 = 2.0; // UI 全局单独钳顶，防与实例 timeScale 叠乘 40-80
+pub static URA_SPEED_MARKER: [u8; 12] = *b"ura_speed_v3";
 
-/// 倍率来源：/sdcard/Download/uma_so/speed_x.txt（1.0~10.0硬顶钳制，阶梯2/5/10），10 秒缓存
+/// 系数来源：/sdcard/Download/uma_so/speed_x.txt（1.0~4.0 钳制，阶梯 1.5/2/3），10 秒缓存
 fn ts_value() -> f32 {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -677,7 +689,7 @@ fn ts_value() -> f32 {
             .ok()
             .and_then(|t| t.trim().parse::<f32>().ok())
             .filter(|x| x.is_finite() && *x >= 1.0)
-            .map(|x| x.min(TS_HARD_CAP))
+            .map(|x| x.min(TS_COEF_CAP))
             .unwrap_or(TS_DEFAULT);
         TS_BITS.store(v.to_bits(), Ordering::Relaxed);
     }
@@ -685,190 +697,107 @@ fn ts_value() -> f32 {
     if b == 0 { TS_DEFAULT } else { f32::from_bits(b) }
 }
 
-// StoryViewController.GetTimeScaleByHighSpeedType()
-extern "C" fn ts_story0_hook() -> f32 {
-    if TS_ON.load(Ordering::Relaxed) {
-        TS_HITS.fetch_add(1, Ordering::Relaxed);
-        return ts_value();
+/// 官方值乘系数：min(10, max(orig, orig*k))；关/非法/0/orig>=10 原样透传
+fn ts_scaled(orig: f32) -> f32 {
+    if !TS_ON.load(Ordering::Relaxed) || !orig.is_finite() || orig <= 0.0 {
+        return orig;
     }
-    unsafe {
-        let t = interceptor_get_trampoline(ts_story0_hook as usize);
-        if t == 0 { return 1.0; }
-        let f: unsafe extern "C" fn() -> f32 = std::mem::transmute(t);
-        f()
+    if orig >= TS_HARD_CAP {
+        return orig;
     }
+    (orig * ts_value()).clamp(orig, TS_HARD_CAP)
 }
 
-// StoryViewController.GetTimeScaleByHighSpeedType(type)
-extern "C" fn ts_story1_hook(t: *mut c_void) -> f32 {
+// StoryTimelineController.GetTimeScaleByHighSpeedType(isEventWipe, isRaceWipe) private static
+extern "C" fn ts_story_timeline_hook(is_event_wipe: i32, is_race_wipe: i32, mi: *mut c_void) -> f32 {
+    let tramp = unsafe { interceptor_get_trampoline(ts_story_timeline_hook as usize) };
+    if tramp == 0 { return 1.0; }
+    let orig: unsafe extern "C" fn(i32, i32, *mut c_void) -> f32 = unsafe { std::mem::transmute(tramp) };
+    let base = unsafe { orig(is_event_wipe, is_race_wipe, mi) };
     if TS_ON.load(Ordering::Relaxed) {
         TS_HITS.fetch_add(1, Ordering::Relaxed);
-        return ts_value();
+        STORY_TS_HITS.fetch_add(1, Ordering::Relaxed);
     }
-    unsafe {
-        let p = interceptor_get_trampoline(ts_story1_hook as usize);
-        if p == 0 { return 1.0; }
-        let f: unsafe extern "C" fn(*mut c_void) -> f32 = std::mem::transmute(p);
-        f(t)
-    }
+    ts_scaled(base)
 }
 
-// SingleModeUtils.GetTrainingCutTimeScale(cutLength: f32)
-extern "C" fn ts_cut_len_hook(cut_len: f32) -> f32 {
+// SingleModeUtils.GetTrainingCutTimeScale(cutLength: f32) static，官方 X4=2*cutLength 否则 1
+extern "C" fn ts_cut_len_hook(cut_len: f32, mi: *mut c_void) -> f32 {
+    let tramp = unsafe { interceptor_get_trampoline(ts_cut_len_hook as usize) };
+    if tramp == 0 {
+        // fail 不劣于官方 X4
+        return if cut_len.is_finite() { (2.0 * cut_len).max(1.0) } else { 1.0 };
+    }
+    let orig: unsafe extern "C" fn(f32, *mut c_void) -> f32 = unsafe { std::mem::transmute(tramp) };
+    let base = unsafe { orig(cut_len, mi) };
     if TS_ON.load(Ordering::Relaxed) {
         TS_HITS.fetch_add(1, Ordering::Relaxed);
-        return ts_value();
     }
-    unsafe {
-        let p = interceptor_get_trampoline(ts_cut_len_hook as usize);
-        if p == 0 { return 1.0; }
-        let f: unsafe extern "C" fn(f32) -> f32 = std::mem::transmute(p);
-        f(cut_len)
-    }
+    ts_scaled(base)
 }
 
-// SingleModeUtils.GetCutTimeScale()
-extern "C" fn ts_cut0_hook() -> f32 {
+// SingleModeUtils.GetCutTimeScale() static，官方 X4=3 否则 1
+extern "C" fn ts_cut0_hook(mi: *mut c_void) -> f32 {
+    let tramp = unsafe { interceptor_get_trampoline(ts_cut0_hook as usize) };
+    if tramp == 0 { return 1.0; }
+    let orig: unsafe extern "C" fn(*mut c_void) -> f32 = unsafe { std::mem::transmute(tramp) };
+    let base = unsafe { orig(mi) };
     if TS_ON.load(Ordering::Relaxed) {
         TS_HITS.fetch_add(1, Ordering::Relaxed);
-        return ts_value();
     }
-    unsafe {
-        let p = interceptor_get_trampoline(ts_cut0_hook as usize);
-        if p == 0 { return 1.0; }
-        let f: unsafe extern "C" fn() -> f32 = std::mem::transmute(p);
-        f()
-    }
+    ts_scaled(base)
 }
+
+// Tag 训练 get_MotionSpeed（实例属性，官方超高速门开=2 否则 1）返回值乘系数，门控语义保留。
+// 两类各一钩（trampoline 按钩地址区分）：SingleModeMainViewTagTrainingCutInPlayer 与
+// Pioneer 版 SingleModePioneerTagTrainingCutInPlayer。文字延迟/粒子速度不走此钩，残留见 docs/SPEED.md。
+macro_rules! tag_motion_hook { ($name:ident) => {
+    extern "C" fn $name(this: *mut c_void, mi: *mut c_void) -> f32 {
+        let tramp = unsafe { interceptor_get_trampoline($name as usize) };
+        if tramp == 0 { return 1.0; }
+        let orig: unsafe extern "C" fn(*mut c_void, *mut c_void) -> f32 = unsafe { std::mem::transmute(tramp) };
+        let base = unsafe { orig(this, mi) };
+        if TS_ON.load(Ordering::Relaxed) {
+            TS_HITS.fetch_add(1, Ordering::Relaxed);
+            TAG_TS_HITS.fetch_add(1, Ordering::Relaxed);
+        }
+        ts_scaled(base)
+    }
+}}
+tag_motion_hook!(tag_motion_hook_fn);
+tag_motion_hook!(tag_pioneer_motion_hook_fn);
 
 static SPEED_HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
 unsafe fn install_speed_hooks_once() {
     if SPEED_HOOKS_INSTALLED.swap(true, Ordering::Relaxed) { return; }
     install_timescale_hooks();
-    install_duration_hook();
     install_speed_all_hooks();
+    dotween_watcher_once();
 }
 unsafe fn install_timescale_hooks() {
-    let image = get_image();
-    if image.is_null() { return; }
-    // StoryViewController
-    let mut c = find_class(image, to_cstr("Gallop").as_ptr(), to_cstr("StoryViewController").as_ptr());
-    if c.is_null() { c = find_class_by_short_name(image, "StoryViewController"); }
-    if !c.is_null() {
-        let a0 = find_method_addr(c, "GetTimeScaleByHighSpeedType", 0);
-        if a0 != 0 {
-            install_hook_safe("Story.TS0", a0, ts_story0_hook as usize, &mut ORIG_TS_STORY0);
-        }
-        let a1 = find_method_addr(c, "GetTimeScaleByHighSpeedType", 1);
-        if a1 != 0 {
-            install_hook_safe("Story.TS1", a1, ts_story1_hook as usize, &mut ORIG_TS_STORY1);
-        }
-    }
-    // SingleModeUtils
-    let mut u = find_class(image, to_cstr("Gallop").as_ptr(), to_cstr("SingleModeUtils").as_ptr());
-    if u.is_null() { u = find_class_by_short_name(image, "SingleModeUtils"); }
-    if !u.is_null() {
-        let b1 = find_method_addr(u, "GetTrainingCutTimeScale", 1);
-        if b1 != 0 {
-            install_hook_safe("SingleMode.CutTS", b1, ts_cut_len_hook as usize, &mut ORIG_TS_CUT_LEN);
-        }
-        let b0 = find_method_addr(u, "GetCutTimeScale", 0);
-        if b0 != 0 {
-            install_hook_safe("SingleMode.CutTS0", b0, ts_cut0_hook as usize, &mut ORIG_TS_CUT0);
-        }
-    }
-    ura_log(3, "timescale hooks installed");
+    // 剧情真入口（arity 2）；StoryView 死钩不再装
+    speed_hook_class_arity("Gallop", "StoryTimelineController", "GetTimeScaleByHighSpeedType", 2,
+        ts_story_timeline_hook as usize, "Speed.StoryTimelineTS");
+    speed_hook_class_arity("Gallop", "SingleModeUtils", "GetTrainingCutTimeScale", 1,
+        ts_cut_len_hook as usize, "Speed.TrainingCutTS");
+    speed_hook_class_arity("Gallop", "SingleModeUtils", "GetCutTimeScale", 0,
+        ts_cut0_hook as usize, "Speed.CutTS");
+    speed_hook_class_arity("Gallop", "SingleModeMainViewTagTrainingCutInPlayer", "get_MotionSpeed", 0,
+        tag_motion_hook_fn as usize, "Speed.TagMotion");
+    speed_hook_class_arity("Gallop", "SingleModePioneerTagTrainingCutInPlayer", "get_MotionSpeed", 0,
+        tag_pioneer_motion_hook_fn as usize, "Speed.TagPioneerMotion");
+    ura_log(3, "timescale hooks installed (v3 coef)");
 }
 
-// ===== 高速播放时长压到 3 帧 =====
-// SingleModeUtils.GetHighSpeedPlayDuration() -> f32（秒），static
-static DUR3F_ON: AtomicBool = AtomicBool::new(false);
-static DUR3F_HITS: AtomicU64 = AtomicU64::new(0);
-static mut ORIG_DURATION_PROLOGUE: [u8; 16] = [0; 16];
-const FRAME3_SEC: f32 = 3.0 / 60.0; // 3 帧 @60fps = 0.05s（激进，会崩）
-const DEFAULT_DUR_SEC: f32 = 0.35; // 阶梯默认0.35秒，0.5/0.35/0.20
-static DUR_LAST_READ: AtomicU64 = AtomicU64::new(0);
-static DUR_VALUE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-/// 从 /sdcard/Download/uma_so/speed_sec.txt 读时长（秒），10 秒缓存；缺省 0.20
-fn dur_value() -> f32 {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    if now.saturating_sub(DUR_LAST_READ.load(Ordering::Relaxed)) > 10 {
-        DUR_LAST_READ.store(now, Ordering::Relaxed);
-        let v = std::fs::read_to_string("/sdcard/Download/uma_so/speed_sec.txt")
-            .ok()
-            .and_then(|t| t.trim().parse::<f32>().ok())
-            .filter(|x| x.is_finite() && *x >= 0.10 && *x <= 3.0)
-            .unwrap_or(DEFAULT_DUR_SEC);
-        DUR_VALUE_BITS.store(v.to_bits(), Ordering::Relaxed);
-    }
-    let b = DUR_VALUE_BITS.load(Ordering::Relaxed);
-    if b == 0 {
-        DEFAULT_DUR_SEC
-    } else {
-        f32::from_bits(b)
-    }
-}
-
-extern "C" fn high_speed_duration_hook() -> f32 {
-    if DUR3F_ON.load(Ordering::Relaxed) {
-        DUR3F_HITS.fetch_add(1, Ordering::Relaxed);
-        return dur_value();
-    }
-    unsafe {
-        let tramp = interceptor_get_trampoline(high_speed_duration_hook as usize);
-        if tramp == 0 {
-            return 0.0;
-        }
-        let orig: unsafe extern "C" fn() -> f32 = std::mem::transmute(tramp);
-        orig()
-    }
-}
-
-unsafe fn install_duration_hook() {
-    let image = get_image();
-    if image.is_null() {
-        return;
-    }
-    let mut c = find_class(
-        image,
-        to_cstr("Gallop").as_ptr(),
-        to_cstr("SingleModeUtils").as_ptr(),
-    );
-    if c.is_null() {
-        c = find_class_by_short_name(image, "SingleModeUtils");
-    }
-    if c.is_null() {
-        ura_log(3, "dur3f: SingleModeUtils not found");
-        return;
-    }
-    let a = find_method_addr(c, "GetHighSpeedPlayDuration", 0);
-    if a == 0 {
-        ura_log(3, "dur3f: method not found");
-        return;
-    }
-    if install_hook_safe(
-        "SingleModeUtils.GetHighSpeedPlayDuration",
-        a,
-        high_speed_duration_hook as usize,
-        &mut ORIG_DURATION_PROLOGUE,
-    ) {
-        ura_log(3, "dur3f: installed");
-    }
-}
-
-
-// ===== 全加速嵌套（EXHAUSTIVE 全做，硬顶10，默认关，默认2倍安全档）=====
+// ===== 全加速嵌套（硬顶10，默认关，系数默认1.5安全档）=====
 static SPEED_ALL_HITS: AtomicU64 = AtomicU64::new(0);
 static mut ORIG_SPEED_ALL: [u8; 16] = [0; 16];
 fn speed_scale(v: f32) -> f32 {
+    // 动画 setter 入参乘系数（0 暂停/冻结透传由 ts_scaled 保证），总值硬顶 10
     if TS_ON.load(Ordering::Relaxed) && v.is_finite() && v > 0.0 {
         SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed);
-        (v * ts_value()).min(TS_HARD_CAP)
-    } else { v }
+    }
+    ts_scaled(v)
 }
 macro_rules! speed_f32_hook { ($name:ident) => {
     extern "C" fn $name(this: *mut c_void, v: f32, mi: *mut c_void) {
@@ -882,16 +811,17 @@ speed_f32_hook!(playable_speed_hook);
 speed_f32_hook!(minimum_speed_hook);
 speed_f32_hook!(cutin_speed_hook);
 speed_f32_hook!(model_speed_hook);
-// 比赛快进: mode2官方x4 -> max(4, min(10,倍率)); mode0/1不变
+// 比赛快进: 只动 x4 档(mode2, 官方4)乘系数钳10不低于官方; x2/OFF 不变, 用户手动按快进
 extern "C" fn race_ff_hook(mode: i32, mi: *mut c_void) -> f32 {
-    if TS_ON.load(Ordering::Relaxed) && mode == 2 {
-        SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed);
-        return ts_value().clamp(4.0, TS_HARD_CAP);
-    }
     let tramp = unsafe { interceptor_get_trampoline(race_ff_hook as usize) };
     if tramp == 0 { return 1.0; }
     let orig: unsafe extern "C" fn(i32, *mut c_void) -> f32 = unsafe { std::mem::transmute(tramp) };
-    unsafe { orig(mode, mi) }
+    let base = unsafe { orig(mode, mi) };
+    if TS_ON.load(Ordering::Relaxed) && mode == 2 {
+        SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed);
+        return ts_scaled(base);
+    }
+    base
 }
 // CySpring降档: Mode60FPS(1)->ModeNormal(0)
 macro_rules! cyspring_hook { ($name:ident) => {
@@ -944,13 +874,17 @@ extern "C" fn effect_pool_hook(this: *mut c_void, max: i32, mi: *mut c_void) {
     let m = if TS_ON.load(Ordering::Relaxed) { SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed); 1 } else { max };
     unsafe { orig(this, m, mi) }
 }
-unsafe fn speed_hook_class(ns: &str, class: &str, method: &str, handler: usize, label: &str) {
+unsafe fn speed_hook_class_arity(ns: &str, class: &str, method: &str, arity: i32, handler: usize, label: &str) {
     let image = get_image(); if image.is_null() { return; }
     let mut c = find_class(image, to_cstr(ns).as_ptr(), to_cstr(class).as_ptr());
     if c.is_null() && ns == "Gallop" { c = find_class_by_short_name(image, class); }
     if c.is_null() { ura_log(1, &format!("speed-all {} class not found", label)); return; }
-    let a = find_method_addr(c, method, 1);
+    // 注: find_method_addr 现实现忽略参数个数取首个同名方法, 故只钩无重载歧义的方法名
+    let a = find_method_addr(c, method, arity);
     if a != 0 { install_hook_safe(label, a, handler, &mut ORIG_SPEED_ALL); }
+}
+unsafe fn speed_hook_class(ns: &str, class: &str, method: &str, handler: usize, label: &str) {
+    speed_hook_class_arity(ns, class, method, 1, handler, label);
 }
 unsafe fn install_speed_all_hooks() {
     speed_hook_class("Gallop", "RaceManager", "GetFastForwardTimeScale", race_ff_hook as usize, "Speed.RaceFF");
@@ -967,29 +901,78 @@ unsafe fn install_speed_all_hooks() {
     speed_hook_class("Gallop", "GraphicSettings", "IsUseImageEffect", image_effect_hook as usize, "Speed.ImageEffect");
     speed_hook_class("Gallop", "EffectObjectPool", "SetMaxEffectCount", effect_pool_hook as usize, "Speed.EffectPool");
 }
-// DOTween.timeScale 静态字段: 开时写倍率(硬顶10), 关时恢复快照
+// DOTween.timeScale 静态字段（无 getter/setter 可钩，只能写字段）:
+// 单独钳顶 DOTWEEN_CAP=2，防与训练/剧情实例 timeScale 叠乘 40-80（叠乘上限 10*2=20）。
+// 慢动作协程置 0.2 一帧后写回 1：当前值 <0.99 时不冲，watcher 下一轮（500ms）重写；
+// 软件重置重 Init 写回 1 同样由 watcher 重写。互锁：watcher 只在 TS_ON 时施加，
+// /speed-off 与 /api/speed/timescale/off 都先关 TS_ON 再恢复快照，不会打架。
 static DOTWEEN_ORIG_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-unsafe fn dotween_apply(on: bool) {
-    if API.is_null() { return; }
+static DOTWEEN_APPLIED_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DOTWEEN_FIELD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static DOTWEEN_REWRITES: AtomicU64 = AtomicU64::new(0);
+static DOTWEEN_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
+static DOTWEEN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn dotween_target() -> f32 { ts_value().min(DOTWEEN_CAP) }
+unsafe fn dotween_field() -> *mut c_void {
+    let cached = DOTWEEN_FIELD.load(Ordering::Relaxed);
+    if cached != 0 { return cached as *mut c_void; }
+    if API.is_null() { return std::ptr::null_mut(); }
     let class = find_class_global("DG.Tweening", "DOTween");
-    if class.is_null() { return; }
-    let get_field = match (*API).il2cpp_get_field_from_name_fn { Some(f) => f, None => return };
+    if class.is_null() { return std::ptr::null_mut(); }
+    let get_field = match (*API).il2cpp_get_field_from_name_fn { Some(f) => f, None => return std::ptr::null_mut() };
     let field = get_field(class, to_cstr("timeScale").as_ptr());
+    if !field.is_null() { DOTWEEN_FIELD.store(field as usize, Ordering::Relaxed); }
+    field
+}
+unsafe fn dotween_apply(on: bool) {
+    let _guard = match DOTWEEN_LOCK.lock() { Ok(g) => g, Err(_) => return };
+    if API.is_null() { return; }
+    let field = dotween_field();
     if field.is_null() { return; }
+    let get = match (*API).il2cpp_get_static_field_value_fn { Some(f) => f, None => return };
+    let set = match (*API).il2cpp_set_static_field_value_fn { Some(f) => f, None => return };
+    let mut cur: f32 = 1.0;
+    get(field, &mut cur as *mut f32 as *mut c_void);
+    if !cur.is_finite() { return; }
     if on {
-        if let Some(get) = (*API).il2cpp_get_static_field_value_fn {
-            let mut cur: f32 = 1.0; get(field, &mut cur as *mut f32 as *mut c_void);
-            if cur.is_finite() && cur > 0.0 && cur < 0.99 { return; } // 慢动作中不冲
+        if cur < 0.99 { return; } // 慢动作 0.2 脉冲中不冲，watcher 稍后重写
+        let target = dotween_target();
+        if (cur - target).abs() < 0.001 {
+            DOTWEEN_APPLIED_BITS.store(target.to_bits(), Ordering::Relaxed);
+            return;
+        }
+        let applied = f32::from_bits(DOTWEEN_APPLIED_BITS.load(Ordering::Relaxed));
+        if applied == 0.0 || (cur - applied).abs() >= 0.001 {
+            // cur 是官方值（1 或重置后 1）：记快照；cur≈applied 是我们旧值（k 变了）不覆盖快照
             DOTWEEN_ORIG_BITS.store(cur.to_bits(), Ordering::Relaxed);
         }
-        if let Some(set) = (*API).il2cpp_set_static_field_value_fn {
-            let mut v = ts_value().min(TS_HARD_CAP); set(field, &mut v as *mut f32 as *mut c_void);
-        }
-    } else if let Some(set) = (*API).il2cpp_set_static_field_value_fn {
-        let b = DOTWEEN_ORIG_BITS.load(Ordering::Relaxed);
-        let mut v = if b == 0 { 1.0 } else { f32::from_bits(b) };
+        let mut v = target;
         set(field, &mut v as *mut f32 as *mut c_void);
+        DOTWEEN_APPLIED_BITS.store(target.to_bits(), Ordering::Relaxed);
+        DOTWEEN_REWRITES.fetch_add(1, Ordering::Relaxed);
+    } else {
+        if cur < 0.99 {
+            // 慢动作中关闭：协程自己写回 1，不冲 0.2
+            DOTWEEN_APPLIED_BITS.store(0, Ordering::Relaxed);
+            return;
+        }
+        let applied = f32::from_bits(DOTWEEN_APPLIED_BITS.load(Ordering::Relaxed));
+        if applied != 0.0 && (cur - applied).abs() < 0.001 {
+            let b = DOTWEEN_ORIG_BITS.load(Ordering::Relaxed);
+            let mut v = if b == 0 { 1.0 } else { f32::from_bits(b) };
+            set(field, &mut v as *mut f32 as *mut c_void);
+        }
+        DOTWEEN_APPLIED_BITS.store(0, Ordering::Relaxed);
     }
+}
+fn dotween_watcher_once() {
+    if DOTWEEN_WATCHER_STARTED.swap(true, Ordering::Relaxed) { return; }
+    std::thread::spawn(|| loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if TS_ON.load(Ordering::Relaxed) {
+            unsafe { dotween_apply(true); }
+        }
+    });
 }
 
 // ===== 训练/支援卡过场诊断（只记录，不改行为）=====
@@ -9112,42 +9095,33 @@ fn handle_http(mut stream: std::net::TcpStream) {
         )
     } else if path == "/speed-on" {
         TS_ON.store(true, Ordering::Relaxed);
-        DUR3F_ON.store(true, Ordering::Relaxed);
         unsafe { dotween_apply(true); }
-        format!(r#"{{"ok":true,"enabled":true,"multiplier":{},"duration_sec":{},"ladder":"2->5->10 hard_cap=10, crash back one step","hard_cap":10,"marker":"ura_speed_v2"}}"#, ts_value(), dur_value())
+        format!(r#"{{"ok":true,"enabled":true,"coefficient":{},"multiplier":{},"dotween_cap":2,"ladder":"coef 1.5->2->3 via speed_x.txt (cap4), total hard_cap=10, crash back one step","hard_cap":10,"marker":"ura_speed_v3"}}"#, ts_value(), ts_value())
     } else if path == "/speed-off" {
         TS_ON.store(false, Ordering::Relaxed);
-        DUR3F_ON.store(false, Ordering::Relaxed);
         unsafe { dotween_apply(false); }
         r#"{"ok":true,"enabled":false}"#.to_string()
     } else if path == "/speed/status" {
-        format!(r#"{{"ok":true,"hooks_installed":{},"timescale_on":{},"duration_on":{},"multiplier":{},"duration_sec":{},"ts_hits":{},"dur_hits":{},"all_hits":{},"hard_cap":10,"marker":"ura_speed_v2"}}"#, SPEED_HOOKS_INSTALLED.load(Ordering::Relaxed), TS_ON.load(Ordering::Relaxed), DUR3F_ON.load(Ordering::Relaxed), ts_value(), dur_value(), TS_HITS.load(Ordering::Relaxed), DUR3F_HITS.load(Ordering::Relaxed), SPEED_ALL_HITS.load(Ordering::Relaxed))
+        format!(r#"{{"ok":true,"hooks_installed":{},"timescale_on":{},"coefficient":{},"multiplier":{},"ts_hits":{},"story_hits":{},"tag_hits":{},"all_hits":{},"dotween_rewrites":{},"dotween_cap":2,"hard_cap":10,"marker":"ura_speed_v3"}}"#, SPEED_HOOKS_INSTALLED.load(Ordering::Relaxed), TS_ON.load(Ordering::Relaxed), ts_value(), ts_value(), TS_HITS.load(Ordering::Relaxed), STORY_TS_HITS.load(Ordering::Relaxed), TAG_TS_HITS.load(Ordering::Relaxed), SPEED_ALL_HITS.load(Ordering::Relaxed), DOTWEEN_REWRITES.load(Ordering::Relaxed))
     } else if path == "/api/speed/timescale" {
         format!(
-            r#"{{"ok":true,"enabled":{},"hits":{},"multiplier":{}}}"#,
+            r#"{{"ok":true,"enabled":{},"hits":{},"coefficient":{},"multiplier":{}}}"#,
             TS_ON.load(Ordering::Relaxed),
             TS_HITS.load(Ordering::Relaxed),
+            ts_value(),
             ts_value()
         )
     } else if path == "/api/speed/timescale/on" {
         TS_ON.store(true, Ordering::Relaxed);
-        format!(r#"{{"ok":true,"enabled":true,"multiplier":{}}}"#, ts_value())
+        unsafe { dotween_apply(true); }
+        format!(r#"{{"ok":true,"enabled":true,"coefficient":{},"multiplier":{}}}"#, ts_value(), ts_value())
     } else if path == "/api/speed/timescale/off" {
         TS_ON.store(false, Ordering::Relaxed);
+        unsafe { dotween_apply(false); }
         r#"{"ok":true,"enabled":false}"#.to_string()
-    } else if path == "/api/speed/duration3f" {
-        format!(
-            r#"{{"ok":true,"enabled":{},"hits":{},"frame3_sec":{}}}"#,
-            DUR3F_ON.load(Ordering::Relaxed),
-            DUR3F_HITS.load(Ordering::Relaxed),
-            dur_value()
-        )
-    } else if path == "/api/speed/duration3f/on" {
-        DUR3F_ON.store(true, Ordering::Relaxed);
-        r#"{"ok":true,"enabled":true,"note":"high speed playback clamped to 3 frames"}"#.to_string()
-    } else if path == "/api/speed/duration3f/off" {
-        DUR3F_ON.store(false, Ordering::Relaxed);
-        r#"{"ok":true,"enabled":false}"#.to_string()
+    } else if path.starts_with("/api/speed/duration3f") {
+        // deprecated: GetHighSpeedPlayDuration 在 722 零调用方死函数，钩与旧时长文件已删
+        r#"{"ok":false,"deprecated":true,"note":"duration hook removed in 3.32.14 (dead function in 722); use speed_x.txt coefficient"}"#.to_string()
     } else if path == "/api/training/anim_skip/trace" {
         let v = CUTIN_TRACE.lock().map(|g| g.clone()).unwrap_or_default();
         let rows: Vec<String> = v
