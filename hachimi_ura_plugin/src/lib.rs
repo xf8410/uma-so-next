@@ -661,9 +661,9 @@ static mut ORIG_TS_STORY0: [u8; 16] = [0; 16];
 static mut ORIG_TS_STORY1: [u8; 16] = [0; 16];
 static mut ORIG_TS_CUT_LEN: [u8; 16] = [0; 16];
 static mut ORIG_TS_CUT0: [u8; 16] = [0; 16];
-const TS_DEFAULT: f32 = 20.0;
+const TS_DEFAULT: f32 = 10.0; // 阶梯默认10倍，防闪退
 
-/// 倍率来源：/sdcard/Download/uma_so/speed_x.txt（1.0~60.0），10 秒缓存
+/// 倍率来源：/sdcard/Download/uma_so/speed_x.txt（1.0~30.0阶梯钳制），10 秒缓存
 fn ts_value() -> f32 {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -674,7 +674,7 @@ fn ts_value() -> f32 {
         let v = std::fs::read_to_string("/sdcard/Download/uma_so/speed_x.txt")
             .ok()
             .and_then(|t| t.trim().parse::<f32>().ok())
-            .filter(|x| x.is_finite() && *x >= 1.0 && *x <= 60.0)
+            .filter(|x| x.is_finite() && *x >= 1.0 && *x <= 30.0)
             .unwrap_or(TS_DEFAULT);
         TS_BITS.store(v.to_bits(), Ordering::Relaxed);
     }
@@ -738,6 +738,12 @@ extern "C" fn ts_cut0_hook() -> f32 {
     }
 }
 
+static SPEED_HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+unsafe fn install_speed_hooks_once() {
+    if SPEED_HOOKS_INSTALLED.swap(true, Ordering::Relaxed) { return; }
+    install_timescale_hooks();
+    install_duration_hook();
+}
 unsafe fn install_timescale_hooks() {
     let image = get_image();
     if image.is_null() { return; }
@@ -791,7 +797,7 @@ fn dur_value() -> f32 {
         let v = std::fs::read_to_string("/sdcard/Download/uma_so/speed_sec.txt")
             .ok()
             .and_then(|t| t.trim().parse::<f32>().ok())
-            .filter(|x| x.is_finite() && *x >= 0.05 && *x <= 3.0)
+            .filter(|x| x.is_finite() && *x >= 0.10 && *x <= 3.0)
             .unwrap_or(DEFAULT_DUR_SEC);
         DUR_VALUE_BITS.store(v.to_bits(), Ordering::Relaxed);
     }
@@ -8028,7 +8034,7 @@ fn push_loop() {
                 install_ui_text_hook();
                 install_cutin_trace();
                 flog("init", &format!("plugin {} boot, endpoints ready", PLUGIN_VERSION));
-                // 加速功能已停用（用户要求先删）：install_duration_hook / install_timescale_hooks 不再调用
+                install_speed_hooks_once(); // 加速接线：默认关，/speed-on 开
                 rng_consumption_probe::install();
                 // ★ v3.24.40: sniff hooks were missing here — fallback mode
                 // left /api/sniff permanently unhooked.
@@ -8811,6 +8817,9 @@ fn handle_http(mut stream: std::net::TcpStream) {
         "/api/log/file",
         "/api/log/file/clear",
         "/api/log/probe",
+        "/speed-on",
+        "/speed-off",
+        "/speed/status",
         "/api/speed/timescale",
         "/api/speed/timescale/on",
         "/api/speed/timescale/off",
@@ -8965,6 +8974,16 @@ fn handle_http(mut stream: std::net::TcpStream) {
             FLOG_LINES.load(Ordering::Relaxed),
             FLOG_PATH
         )
+    } else if path == "/speed-on" {
+        TS_ON.store(true, Ordering::Relaxed);
+        DUR3F_ON.store(true, Ordering::Relaxed);
+        format!(r#"{{"ok":true,"enabled":true,"multiplier":{},"duration_sec":{},"ladder":"8->10->15->20->30, crash back one step"}}"#, ts_value(), dur_value())
+    } else if path == "/speed-off" {
+        TS_ON.store(false, Ordering::Relaxed);
+        DUR3F_ON.store(false, Ordering::Relaxed);
+        r#"{"ok":true,"enabled":false}"#.to_string()
+    } else if path == "/speed/status" {
+        format!(r#"{{"ok":true,"hooks_installed":{},"timescale_on":{},"duration_on":{},"multiplier":{},"duration_sec":{},"ts_hits":{},"dur_hits":{}}}"#, SPEED_HOOKS_INSTALLED.load(Ordering::Relaxed), TS_ON.load(Ordering::Relaxed), DUR3F_ON.load(Ordering::Relaxed), ts_value(), dur_value(), TS_HITS.load(Ordering::Relaxed), DUR3F_HITS.load(Ordering::Relaxed))
     } else if path == "/api/speed/timescale" {
         format!(
             r#"{{"ok":true,"enabled":{},"hits":{},"multiplier":{}}}"#,
@@ -9914,6 +9933,7 @@ fn handle_http(mut stream: std::net::TcpStream) {
         unsafe {
             if !EVENT_CHOICE_HOOK_INSTALLED || !STORY_SET_HOOK_INSTALLED {
                 install_event_choice_hook();
+        install_speed_hooks_once();
                 rng_consumption_probe::install();
             }
         }
