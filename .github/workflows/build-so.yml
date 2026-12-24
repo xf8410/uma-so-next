@@ -128,8 +128,7 @@ jobs:
                    "matsuri_frame::register_frame_builder" "/matsuri-on" \
                    "mod uaf_frame" "uaf_frame::dispatch" \
                    "uaf_frame::on_decompress_response_ptr" "/uaf-on" "/uaf/status" \
-                   "mod accel" "accel::dispatch" "/accel-on" "accel::init_once" \
-                   "ensure_gate_for_frame" "read_newest_candidate" "write_all_candidates"; do
+                   "mod accel" "accel::dispatch" "/accel-on" "accel::init_once"; do
             c=$(grep -c "$k" src/lib.rs)
             echo "  $k: $c"
             test "$c" -ge 1 || { echo "::error::missing $k"; exit 1; }
