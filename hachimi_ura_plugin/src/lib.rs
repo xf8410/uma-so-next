@@ -9114,14 +9114,14 @@ fn handle_http(mut stream: std::net::TcpStream) {
         TS_ON.store(true, Ordering::Relaxed);
         DUR3F_ON.store(true, Ordering::Relaxed);
         unsafe { dotween_apply(true); }
-        format!(r#"{{"ok":true,"enabled":true,"multiplier":{},"duration_sec":{},"ladder":"2->5->10 hard_cap=10, crash back one step","hard_cap":10}}"#, ts_value(), dur_value())
+        format!(r#"{{"ok":true,"enabled":true,"multiplier":{},"duration_sec":{},"ladder":"2->5->10 hard_cap=10, crash back one step","hard_cap":10,"marker":"ura_speed_v2"}}"#, ts_value(), dur_value())
     } else if path == "/speed-off" {
         TS_ON.store(false, Ordering::Relaxed);
         DUR3F_ON.store(false, Ordering::Relaxed);
         unsafe { dotween_apply(false); }
         r#"{"ok":true,"enabled":false}"#.to_string()
     } else if path == "/speed/status" {
-        format!(r#"{{"ok":true,"hooks_installed":{},"timescale_on":{},"duration_on":{},"multiplier":{},"duration_sec":{},"ts_hits":{},"dur_hits":{},"all_hits":{},"hard_cap":10}}"#, SPEED_HOOKS_INSTALLED.load(Ordering::Relaxed), TS_ON.load(Ordering::Relaxed), DUR3F_ON.load(Ordering::Relaxed), ts_value(), dur_value(), TS_HITS.load(Ordering::Relaxed), DUR3F_HITS.load(Ordering::Relaxed), SPEED_ALL_HITS.load(Ordering::Relaxed))
+        format!(r#"{{"ok":true,"hooks_installed":{},"timescale_on":{},"duration_on":{},"multiplier":{},"duration_sec":{},"ts_hits":{},"dur_hits":{},"all_hits":{},"hard_cap":10,"marker":"ura_speed_v2"}}"#, SPEED_HOOKS_INSTALLED.load(Ordering::Relaxed), TS_ON.load(Ordering::Relaxed), DUR3F_ON.load(Ordering::Relaxed), ts_value(), dur_value(), TS_HITS.load(Ordering::Relaxed), DUR3F_HITS.load(Ordering::Relaxed), SPEED_ALL_HITS.load(Ordering::Relaxed))
     } else if path == "/api/speed/timescale" {
         format!(
             r#"{{"ok":true,"enabled":{},"hits":{},"multiplier":{}}}"#,

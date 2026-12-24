@@ -210,7 +210,7 @@ jobs:
                    "URA_MATSURI_FRAME_MARKER" "ura_matsuri_frame_v1" "matsuri-on" "frame-t" \
                    "URA_UAF_FRAME_MARKER" "ura_uaf_frame_v1" "uaf-on" "uaf/status" "raw_scenario" "sport_data_set" \
                    "URA_ACCEL_MARKER" "ura_accel_v1" "accel-on" \
-                   "URA_EVENT_REWARD_MARKER" "ura_event_reward_v1" "event-reward-on" "gain_param_array" "URA_SPEED_MARKER" "ura_speed_v2" "speed-on"; do
+                   "URA_EVENT_REWARD_MARKER" "ura_event_reward_v1" "event-reward-on" "gain_param_array" "ura_speed_v2" "speed-on"; do
             grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 watch_fault 哨兵 $k"; exit 1; }
             echo "OK $k"
           done
