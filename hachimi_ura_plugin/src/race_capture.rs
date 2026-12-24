@@ -134,19 +134,67 @@ pub fn sibling_config_candidates(sdcard_root: &Path, name: &str) -> Vec<PathBuf>
     ]
 }
 
-/// 网页开关写同级配置 (复用 write_config_file_mode 口径): 只写前两候选
-/// (app 专属目录, 文件归游戏进程所有), 首个成功即返回说明串。
-pub fn write_sibling_config(name: &str, body: &str) -> String {
-    let mut notes: Vec<String> = Vec::new();
-    for cand in sibling_config_candidates(Path::new(SDCARD_ROOT), name).into_iter().take(2) {
-        let dir_ok = cand.parent().map(|d| fs::create_dir_all(d).is_ok()).unwrap_or(false);
-        if dir_ok && fs::write(&cand, body).is_ok() {
-            notes.push(format!("wrote {}", cand.display()));
-            return notes.join("; ");
+/// 读候选配置中 mtime 最新的一份 (3.32.11): 旧逻辑首个可读生效,
+/// 若高优先级候选残留旧 enabled:false 而新开关写进次候选, 重启就被旧文件
+/// 影子覆盖表现为开关重置。现按最新写入选, 同刻取优先级高者。
+pub fn read_newest_candidate(candidates: &[PathBuf]) -> (Option<String>, String) {
+    let mut attempts: Vec<String> = Vec::new();
+    let mut best: Option<(SystemTime, usize, String, PathBuf)> = None;
+    for (idx, path) in candidates.iter().enumerate() {
+        match fs::read_to_string(path) {
+            Ok(text) => {
+                let mtime = fs::metadata(path)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(UNIX_EPOCH);
+                attempts.push(format!("read ok {} bytes={}", path.display(), text.len()));
+                let better = match &best {
+                    None => true,
+                    Some((bt, bi, _, _)) => mtime > *bt || (mtime == *bt && idx < *bi),
+                };
+                if better {
+                    best = Some((mtime, idx, text, path.clone()));
+                }
+            }
+            Err(e) => attempts.push(format!("read FAIL {} kind={:?}", path.display(), e.kind())),
         }
-        notes.push(format!("write FAIL {}", cand.display()));
+    }
+    match best {
+        Some((_, _, text, path)) => {
+            attempts.push(format!("chosen newest {}", path.display()));
+            (Some(text), attempts.join("; "))
+        }
+        None => (None, attempts.join("; ")),
+    }
+}
+
+/// 开关落盘 (3.32.11): 全部候选都写 (不再首个成功即停, 防旧文件影子),
+/// tmp 写 + fsync + rename 原子替换, 游戏被杀也不留半截配置。
+pub fn write_all_candidates(candidates: &[PathBuf], body: &str) -> String {
+    let mut notes: Vec<String> = Vec::new();
+    for cand in candidates {
+        let dir_ok = cand.parent().map(|d| fs::create_dir_all(d).is_ok()).unwrap_or(false);
+        let tmp = cand.with_extension("json.tmp");
+        let wrote = dir_ok
+            && fs::File::create(&tmp)
+                .and_then(|mut f| {
+                    f.write_all(body.as_bytes())?;
+                    f.sync_all()
+                })
+                .is_ok()
+            && fs::rename(&tmp, cand).is_ok();
+        if wrote {
+            notes.push(format!("wrote {}", cand.display()));
+        } else {
+            let _ = fs::remove_file(&tmp);
+            notes.push(format!("write FAIL {}", cand.display()));
+        }
     }
     notes.join("; ")
+}
+
+/// 网页开关写同级配置: 全部候选落盘 (见 write_all_candidates)。
+pub fn write_sibling_config(name: &str, body: &str) -> String {
+    write_all_candidates(&sibling_config_candidates(Path::new(SDCARD_ROOT), name), body)
 }
 
 /// 在前两候选目录种 example 文件 (不存在才写, 不覆盖用户文件):
@@ -266,26 +314,15 @@ pub fn load_config(sdcard_root: &Path) -> Config {
 /// detail 进 status.config_detail 与 ura.log, 一眼区分没文件/没权限/解析关。
 pub fn load_config_detail(sdcard_root: &Path) -> (Config, String) {
     seed_config_examples(sdcard_root);
-    // 逐候选尝试, detail 记录全部尝试路径与结果 (3.32.3),
-    // status.config_detail 一眼看清哪条通/哪条被权限挡。
-    let mut attempts: Vec<String> = Vec::new();
-    for path in config_candidates(sdcard_root) {
-        match fs::read_to_string(&path) {
-            Ok(text) => {
-                let cfg = parse_config(&text);
-                attempts.push(format!(
-                    "read ok {} bytes={} enabled={} mode={:?}",
-                    path.display(), text.len(), cfg.enabled, cfg.mode
-                ));
-                return (cfg, attempts.join("; "));
-            }
-            Err(e) => attempts.push(format!(
-                "read FAIL {} kind={:?}",
-                path.display(), e.kind()
-            )),
+    // 3.32.11: 按 mtime 最新选配置, 防旧候选文件影子覆盖新开关状态。
+    let (text, detail) = read_newest_candidate(&config_candidates(sdcard_root));
+    match text {
+        Some(text) => {
+            let cfg = parse_config(&text);
+            (cfg, format!("{detail} enabled={} mode={:?}", cfg.enabled, cfg.mode))
         }
+        None => (Config::default(), detail),
     }
-    (Config::default(), attempts.join("; "))
 }
 
 // ------------------------------------------------------------------ 全局状态
@@ -422,6 +459,8 @@ impl State {
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
+/// 门禁未过期间缓存的最新比赛候选 (3.32.11 中途开启补帧, 仅内存一份)。
+static PENDING_JOB: Mutex<Option<Job>> = Mutex::new(None);
 static QUEUE: OnceLock<Queue> = OnceLock::new();
 static WORKER_RUNNING: AtomicBool = AtomicBool::new(true);
 
@@ -529,6 +568,14 @@ pub fn retry_sniff_install_for_matsuri() {
     }
 }
 
+/// 帧生产者共用门禁自恢复 (3.32.11): matsuri/uaf 单开重启时,
+/// reload_config 必须调用本函数启动 hash 门禁线程并重试 C1 hook,
+/// 否则 enabled 已恢复但 gate_ok 永远 false、观察者丢帧 hits=0
+/// (真机 status enabled:true active:false gate_ok:false 实证)。
+pub fn ensure_gate_for_frame() {
+    retry_sniff_install_for_matsuri();
+}
+
 /// 网页开关写配置 (3.32.3): 插件自己把 race_capture.json 写进
 /// hachimi 文件夹 (Android/media/<pkg>/hachimi/, MT管理器可见、无需root),
 /// 文件归游戏进程所有, 下次启动必可读。用户不用建文件/找路径。
@@ -539,16 +586,7 @@ fn write_config_file(enabled: bool) -> String {
 
 fn write_config_file_mode(enabled: bool, mode: &str) -> String {
     let body = format!("{{\"enabled\":{},\"mode\":\"{}\"}}\n", enabled, mode);
-    let mut notes: Vec<String> = Vec::new();
-    for cand in config_candidates(Path::new(SDCARD_ROOT)).into_iter().take(2) {
-        let dir_ok = cand.parent().map(|d| fs::create_dir_all(d).is_ok()).unwrap_or(false);
-        if dir_ok && fs::write(&cand, &body).is_ok() {
-            notes.push(format!("wrote {}", cand.display()));
-            return notes.join("; ");
-        }
-        notes.push(format!("write FAIL {}", cand.display()));
-    }
-    notes.join("; ")
+    write_all_candidates(&config_candidates(Path::new(SDCARD_ROOT)), &body)
 }
 
 /// GET /race-capture/probe-on 一步开启 probe (仅 probe, capture 不走网页):
@@ -883,7 +921,15 @@ pub(crate) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
 /// 与 sniff 读取的区别: 不截断 64KiB, 上限 12MiB, 分块拷贝。
 pub fn on_decompress_response_ptr(ptr: usize) {
     let Some(state) = STATE.get() else { return };
-    if !state.active() || ptr == 0 {
+    if ptr == 0 {
+        return;
+    }
+    // 3.32.11: hits 先计数再判 active, status 不再 hits=0 误导排查;
+    // enabled 但门禁未过时缓存最新候选, 过门后 worker 补帧。
+    let observe = state.active()
+        || (state.config().enabled && !state.runtime_disabled.load(Ordering::Relaxed));
+    if !observe {
+        state.c1_hits.fetch_add(1, Ordering::Relaxed);
         return;
     }
     IN_HOOK.with(|flag| {
@@ -906,10 +952,16 @@ pub fn on_decompress_response_ptr(ptr: usize) {
             for chunk in data.chunks(CHUNK_BYTES) {
                 copy.extend_from_slice(chunk);
             }
-            if queue().try_push(Job { body: copy, captured_at_ms: now_ms(), hud_line: None }) {
+            let job = Job { body: copy, captured_at_ms: now_ms(), hud_line: None };
+            if state.active() {
+                if queue().try_push(job) {
+                    state.c1_race_hits.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    state.note_failure("queue_full");
+                }
+            } else if let Ok(mut p) = PENDING_JOB.lock() {
+                *p = Some(job); // 门禁未过: 只留最新一份待补
                 state.c1_race_hits.fetch_add(1, Ordering::Relaxed);
-            } else {
-                state.note_failure("queue_full");
             }
         }));
         if result.is_err() {
@@ -1491,7 +1543,20 @@ pub fn worker_loop(state: &State, queue: &Queue, sdcard_root: &Path, running: &A
     let mut hud_file: Option<PathBuf> = None;
     let mut hud_last_ms: i64 = 0;
     while running.load(Ordering::Relaxed) {
-        let Some(job) = queue.pop_timeout(Duration::from_millis(500)) else { continue };
+        let job = match queue.pop_timeout(Duration::from_millis(500)) {
+            Some(j) => j,
+            None => {
+                // 3.32.11: 门禁刚过时补处理缓存候选 (中途开启立即补帧)
+                if state.active() {
+                    if let Ok(mut p) = PENDING_JOB.lock() {
+                        if let Some(j) = p.take() {
+                            let _ = queue.try_push(j);
+                        }
+                    }
+                }
+                continue;
+            }
+        };
         if !state.active() {
             continue; // 关采集后队列残留直接丢弃
         }

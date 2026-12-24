@@ -59,8 +59,9 @@ use std::time::Duration;
 use crate::offsets_722::{CLIENT_VERSION_CODE, CLIENT_VERSION_NAME};
 use crate::race_capture::{
     append_manifest, body_to_json_value, contains_bytes, current_pkg, gate_ok, now_ms,
-    redact_json_value, retry_sniff_install_for_matsuri, sha256_hex, sha256_prefix,
-    sibling_config_candidates, top_level_keys, verify_redacted_text, write_atomic,
+    redact_json_value, sha256_hex, sha256_prefix,
+    ensure_gate_for_frame, read_newest_candidate, sibling_config_candidates, top_level_keys,
+    verify_redacted_text, write_atomic,
     write_sibling_config, BREAKER_FAIL_THRESHOLD, CHUNK_BYTES, MAX_SECTION_BYTES, SDCARD_ROOT,
 };
 
@@ -110,23 +111,16 @@ pub fn parse_config(text: &str) -> Config {
 }
 
 fn load_config() -> (Config, String) {
-    let mut attempts: Vec<String> = Vec::new();
-    for path in sibling_config_candidates(Path::new(SDCARD_ROOT), CONFIG_NAME) {
-        match fs::read_to_string(&path) {
-            Ok(text) => {
-                let cfg = parse_config(&text);
-                attempts.push(format!(
-                    "read ok {} bytes={} enabled={}",
-                    path.display(),
-                    text.len(),
-                    cfg.enabled
-                ));
-                return (cfg, attempts.join("; "));
-            }
-            Err(e) => attempts.push(format!("read FAIL {} kind={:?}", path.display(), e.kind())),
+    // 3.32.11: 按 mtime 最新选配置, 防旧候选文件影子覆盖开关状态。
+    let (text, detail) =
+        read_newest_candidate(&sibling_config_candidates(Path::new(SDCARD_ROOT), CONFIG_NAME));
+    match text {
+        Some(text) => {
+            let cfg = parse_config(&text);
+            (cfg, format!("{detail} enabled={}", cfg.enabled))
         }
+        None => (Config::default(), detail),
     }
-    (Config::default(), attempts.join("; "))
 }
 
 // ------------------------------------------------------------------ 全局状态
@@ -246,6 +240,8 @@ impl State {
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
+/// 门禁未过期间缓存的最新候选帧 (3.32.11 中途开启补帧, 仅内存一份)。
+static PENDING_JOB: Mutex<Option<Job>> = Mutex::new(None);
 static QUEUE: OnceLock<Queue> = OnceLock::new();
 
 fn queue() -> &'static Queue {
@@ -288,6 +284,11 @@ pub fn reload_config(state: &'static State, reason: &str) {
         });
         log_line("worker thread started");
     }
+    if cfg.enabled {
+        // 3.32.11: 单开重启自恢复门禁 (hash 线程 + C1 hook 重试),
+        // 不再等用户手动开 /uaf-on 才 active。
+        ensure_gate_for_frame();
+    }
 }
 
 // ------------------------------------------------------------------ 网页开关
@@ -300,7 +301,7 @@ pub fn web_enable() -> String {
     let wrote = write_sibling_config(CONFIG_NAME, "{\"enabled\":true}\n");
     reload_config(state, "web-uaf-on");
     // 共用 C1 sniff 安装重试 (函数名带 matsuri 是历史命名, 机制共用)。
-    retry_sniff_install_for_matsuri();
+    ensure_gate_for_frame();
     log_line(&format!(
         "web uaf-on {wrote} enabled={} gate_ok={}",
         state.enabled(),
@@ -388,7 +389,14 @@ fn is_candidate(data: &[u8]) -> bool {
 /// 未初始化/未开启/门禁不过直接 no-op; 游戏线程只扫描+拷贝+入队。
 pub fn on_decompress_response_ptr(ptr: usize) {
     let Some(state) = STATE.get() else { return };
-    if !state.active() || ptr == 0 {
+    if ptr == 0 {
+        return;
+    }
+    // 3.32.11: hits 先计数; enabled 但门禁未过时缓存最新候选待补帧。
+    let observe = state.active()
+        || (state.enabled() && !state.runtime_disabled.load(Ordering::Relaxed));
+    if !observe {
+        state.hits.fetch_add(1, Ordering::Relaxed);
         return;
     }
     IN_HOOK.with(|flag| {
@@ -411,13 +419,16 @@ pub fn on_decompress_response_ptr(ptr: usize) {
             for chunk in data.chunks(CHUNK_BYTES) {
                 copy.extend_from_slice(chunk);
             }
-            if queue().try_push(Job {
-                body: copy,
-                captured_at_ms: now_ms(),
-            }) {
+            let job = Job { body: copy, captured_at_ms: now_ms() };
+            if state.active() {
+                if queue().try_push(job) {
+                    state.candidates.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    state.note_failure("queue_full");
+                }
+            } else if let Ok(mut p) = PENDING_JOB.lock() {
+                *p = Some(job);
                 state.candidates.fetch_add(1, Ordering::Relaxed);
-            } else {
-                state.note_failure("queue_full");
             }
         }));
         if result.is_err() {
@@ -885,8 +896,18 @@ fn frame_text(v: &serde_json::Value) -> Option<String> {
 // ------------------------------------------------------------------ 工作线程
 fn worker_loop(state: &State, queue: &Queue) {
     loop {
-        let Some(job) = queue.pop_timeout(Duration::from_millis(500)) else {
-            continue;
+        let job = match queue.pop_timeout(Duration::from_millis(500)) {
+            Some(j) => j,
+            None => {
+                if state.active() {
+                    if let Ok(mut p) = PENDING_JOB.lock() {
+                        if let Some(j) = p.take() {
+                            let _ = queue.try_push(j);
+                        }
+                    }
+                }
+                continue;
+            }
         };
         if !state.active() {
             continue; // 关生产后队列残留直接丢弃
@@ -1131,6 +1152,9 @@ pub fn dispatch(path: &str, _req: &str) -> Option<String> {
         "/uaf/status" | "/uaf-on/status" => {
             let state = init_once();
             reload_config(state, "status");
+            if state.enabled() {
+                ensure_gate_for_frame();
+            }
             Some(state.status_json(queue().depth()))
         }
         _ => None,
