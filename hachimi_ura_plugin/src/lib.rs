@@ -872,7 +872,7 @@ fn speed_scale(v: f32) -> f32 {
 }
 macro_rules! speed_f32_hook { ($name:ident) => {
     extern "C" fn $name(this: *mut c_void, v: f32, mi: *mut c_void) {
-        let tramp = interceptor_get_trampoline($name as usize);
+        let tramp = unsafe { interceptor_get_trampoline($name as usize) };
         if tramp == 0 { return; }
         let orig: unsafe extern "C" fn(*mut c_void, f32, *mut c_void) = unsafe { std::mem::transmute(tramp) };
         unsafe { orig(this, speed_scale(v), mi) }
@@ -896,7 +896,7 @@ extern "C" fn race_ff_hook(mode: i32, mi: *mut c_void) -> f32 {
 // CySpring降档: Mode60FPS(1)->ModeNormal(0)
 macro_rules! cyspring_hook { ($name:ident) => {
     extern "C" fn $name(this: *mut c_void, mode: i32, mi: *mut c_void) {
-        let tramp = interceptor_get_trampoline($name as usize);
+        let tramp = unsafe { interceptor_get_trampoline($name as usize) };
         if tramp == 0 { return; }
         let orig: unsafe extern "C" fn(*mut c_void, i32, *mut c_void) = unsafe { std::mem::transmute(tramp) };
         let m = if TS_ON.load(Ordering::Relaxed) && mode == 1 { SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed); 0 } else { mode };
@@ -915,7 +915,7 @@ extern "C" fn audience_hook(this: *mut c_void, active: i32, mi: *mut c_void) {
 macro_rules! lipsync_hook { ($name:ident) => {
     extern "C" fn $name(this: *mut c_void, a: i32, b: i32, c: i32, d: i32, mi: *mut c_void) {
         if TS_ON.load(Ordering::Relaxed) { SPEED_ALL_HITS.fetch_add(1, Ordering::Relaxed); return; }
-        let tramp = interceptor_get_trampoline($name as usize);
+        let tramp = unsafe { interceptor_get_trampoline($name as usize) };
         if tramp == 0 { return; }
         let orig: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, *mut c_void) = unsafe { std::mem::transmute(tramp) };
         unsafe { orig(this, a, b, c, d, mi) }
