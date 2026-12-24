@@ -1,0 +1,49 @@
+name: backfill-fixed-so
+
+# 手动补固定名资产: 把已有带版本名的 so 原样复制成 libhachimi_ura.so
+# 传回同一 release, 用户下载固定名不用再删版本号改名。
+# 只复制已有资产, 不重新编译, 两资产哈希必须一致才算成功。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "release tag"
+        required: true
+        default: "builds"
+      source:
+        description: "已有带版本名的资产文件名"
+        required: true
+        default: "libhachimi_ura-3.32.9-e27ee695.so"
+
+permissions:
+  contents: write
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag }}
+      SOURCE: ${{ inputs.source }}
+    steps:
+      - name: 下载已有资产并复制固定名
+        run: |
+          set -e
+          case "$SOURCE" in */*|*..*) echo "::error::source 只能是资产文件名"; exit 1;; esac
+          case "$TAG" in */*|*..*) echo "::error::tag 不合法"; exit 1;; esac
+          mkdir -p /tmp/fixed && cd /tmp/fixed
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$SOURCE"
+          cp "$SOURCE" libhachimi_ura.so
+          cmp "$SOURCE" libhachimi_ura.so
+          sha256sum "$SOURCE" libhachimi_ura.so
+      - name: 上传固定名并回读校验
+        run: |
+          set -e
+          cd /tmp/fixed
+          gh release upload "$TAG" libhachimi_ura.so -R "$GITHUB_REPOSITORY" --clobber
+          DIGESTS="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+            --jq ".assets[] | select(.name == \"$SOURCE\" or .name == \"libhachimi_ura.so\") | .digest")"
+          echo "$DIGESTS"
+          test "$(echo "$DIGESTS" | sort -u | wc -l)" = "1" || { echo "::error::固定名与源资产远端 digest 不一致"; exit 1; }
+          echo "固定名 libhachimi_ura.so 与 $SOURCE 哈希一致"
