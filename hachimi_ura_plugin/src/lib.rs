@@ -8034,7 +8034,7 @@ fn push_loop() {
                 install_ui_text_hook();
                 install_cutin_trace();
                 flog("init", &format!("plugin {} boot, endpoints ready", PLUGIN_VERSION));
-                install_speed_hooks_once(); // 加速接线：默认关，/speed-on 开
+                // 加速功能已停用（用户要求先删）：install_duration_hook / install_timescale_hooks 不再调用
                 rng_consumption_probe::install();
                 // ★ v3.24.40: sniff hooks were missing here — fallback mode
                 // left /api/sniff permanently unhooked.
@@ -9933,7 +9933,6 @@ fn handle_http(mut stream: std::net::TcpStream) {
         unsafe {
             if !EVENT_CHOICE_HOOK_INSTALLED || !STORY_SET_HOOK_INSTALLED {
                 install_event_choice_hook();
-        install_speed_hooks_once();
                 rng_consumption_probe::install();
             }
         }
