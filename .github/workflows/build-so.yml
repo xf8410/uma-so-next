@@ -90,7 +90,7 @@ jobs:
                    ci_patch11.py ci_patch12.py ci_patch13.py ci_patch14.py ci_patch15.py \
                    ci_patch16.py ci_patch17.py ci_patch18.py ci_patch19.py ci_patch20.py \
                    ci_patch21.py ci_patch23.py ci_patch24.py ci_patch25.py \
-                   ci_patch41.py ci_patch42.py ci_patch43.py ci_patch44.py ci_patch45.py ci_patch46_accel.py; do
+                   ci_patch41.py ci_patch42.py ci_patch43.py ci_patch44.py ci_patch45.py ci_patch46_accel.py ci_patch47_event_reward.py; do
             echo "--- $p"
             python3 "$p" 2>&1 | tee -a /tmp/patch.log
             test "${PIPESTATUS[0]}" -eq 0 || { echo "::error::patch failed: $p"; exit 1; }
@@ -128,7 +128,9 @@ jobs:
                    "matsuri_frame::register_frame_builder" "/matsuri-on" \
                    "mod uaf_frame" "uaf_frame::dispatch" \
                    "uaf_frame::on_decompress_response_ptr" "/uaf-on" "/uaf/status" \
-                   "mod accel" "accel::dispatch" "/accel-on" "accel::init_once"; do
+                   "mod accel" "accel::dispatch" "/accel-on" "accel::init_once" \
+                   "mod event_reward" "event_reward::dispatch" \
+                   "event_reward::on_decompress_response_ptr" "/event-reward-on" "/event-reward/status"; do
             c=$(grep -c "$k" src/lib.rs)
             echo "  $k: $c"
             test "$c" -ge 1 || { echo "::error::missing $k"; exit 1; }
@@ -207,7 +209,8 @@ jobs:
           for k in "URA_WATCH_FAULT_MARKER" "ura_watch_fault_v1" "URA_RACE_CAPTURE_MARKER" "ura_race_capture_v4" "owner_trainer_name" "owner_name" "trained_chara_id" "redact_verify_failed" "race_scenario" "race-capture/status" "race-capture/capture-on" "hud get_RunMotionSpeed" \
                    "URA_MATSURI_FRAME_MARKER" "ura_matsuri_frame_v1" "matsuri-on" "frame-t" \
                    "URA_UAF_FRAME_MARKER" "ura_uaf_frame_v1" "uaf-on" "uaf/status" "raw_scenario" "sport_data_set" \
-                   "URA_ACCEL_MARKER" "ura_accel_v1" "accel-on"; do
+                   "URA_ACCEL_MARKER" "ura_accel_v1" "accel-on" \
+                   "URA_EVENT_REWARD_MARKER" "ura_event_reward_v1" "event-reward-on" "gain_param_array"; do
             grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 watch_fault 哨兵 $k"; exit 1; }
             echo "OK $k"
           done

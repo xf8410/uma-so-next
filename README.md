@@ -2,10 +2,11 @@
 > 补入 `hlpatch@v3.28.2-recovery.3` 的 K 批次数据面（继承 / 因子 / 落盘 / 内省），
 > 编译验证通过后转私有。AI 侧由 omakase + `matsuri_bridge` 接管，不移植旧 AI 端点。
 >
-> **当前版本：3.32.11**。版本号只在 `hachimi_ura_plugin/Cargo.toml` 写一次，
+> **当前版本：3.32.12**。版本号只在 `hachimi_ura_plugin/Cargo.toml` 写一次，
 > 升版跑 `python3 tools/version.py bump minor`；CI 校验清单 / README / tag 三处一致。
 >
 > 新增内容：`hachimi_ura_plugin/src/k_batch.rs`（+5 个支撑模块）、`ci_patch41.py`（单点注入）。
+> 3.32.12：事件奖励运行时采集 `event_reward.rs` + `ci_patch47_event_reward.py`，`/event-reward-on` 独立开关（默认关）双写 hachimi/event-reward + Download/uma_so/event-reward，每事件一文件记全部选项 display_id/effect_values 原样，语义离线对账不猜，见 `docs/EVENT-REWARD.md`。未真机验证，别用主号。
 > 3.32.11：UAF（scenario 7）育成帧生产者 `uaf_frame.rs` + `ci_patch45.py`，`/uaf-on` 独立开关双写 hachimi/uaf + Download/uma_so/uaf，首帧对账补齐人头/Buff/凉花/rankGain 映射、raw_scenario 保留，见 `docs/UAF-FRAME.md`。未真机验证，别用主号。
 
 # uma-so
