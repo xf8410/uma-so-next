@@ -90,7 +90,7 @@ jobs:
                    ci_patch11.py ci_patch12.py ci_patch13.py ci_patch14.py ci_patch15.py \
                    ci_patch16.py ci_patch17.py ci_patch18.py ci_patch19.py ci_patch20.py \
                    ci_patch21.py ci_patch23.py ci_patch24.py ci_patch25.py \
-                   ci_patch41.py ci_patch42.py; do
+                   ci_patch41.py ci_patch42.py ci_patch46_accel.py; do
             echo "--- $p"
             python3 "$p" 2>&1 | tee -a /tmp/patch.log
             test "${PIPESTATUS[0]}" -eq 0 || { echo "::error::patch failed: $p"; exit 1; }
@@ -118,7 +118,8 @@ jobs:
                    "fn mt_read_omakase_preference_skills" "fn mt_read_chara_skill_state" \
                    "fn mt_collect_partners" "fn mt_fix_person_dist" "MT_CFG_DIGEST" \
                    "fn mt_extract_live_event_choice_skills" "fn mt_event_skill_diag_json" \
-                   "/api/ai/eventskill" "mod watch_fault" "watch_fault::dispatch"; do
+                   "/api/ai/eventskill" "mod watch_fault" "watch_fault::dispatch" \
+                   "mod accel" "accel::dispatch" "/accel-on" "accel::init_once"; do
             c=$(grep -c "$k" src/lib.rs)
             echo "  $k: $c"
             test "$c" -ge 1 || { echo "::error::missing $k"; exit 1; }
@@ -194,7 +195,7 @@ jobs:
           set -e
           SO=hachimi_ura_plugin/target/aarch64-linux-android/release/libhachimi_ura.so
           ls -l "$SO"
-          for k in "URA_WATCH_FAULT_MARKER" "ura_watch_fault_v1"; do
+          for k in "URA_WATCH_FAULT_MARKER" "ura_watch_fault_v1" "URA_ACCEL_MARKER" "ura_accel_v1"; do
             grep -aq -- "$k" "$SO" || { echo "::error::产物缺少 watch_fault 哨兵 $k"; exit 1; }
             echo "OK $k"
           done
