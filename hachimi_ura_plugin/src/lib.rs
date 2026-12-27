@@ -32,6 +32,7 @@ mod class_full;
 mod meta_grab;
 mod meta_hint;
 mod watch_fault;
+mod auto_upload;
 
 // ★ 端点单一真相源：/health 的 endpoints 与 404 的 available 共用此表，
 //   杜绝三份清单手抄漂移（uma-sniffkit 根因：漏报=骗人）。
@@ -247,6 +248,8 @@ struct Api {
     gui_ui_separator_fn: Option<unsafe extern "C" fn(*mut c_void) -> bool>,
     gui_ui_text_edit_singleline_fn:
         Option<unsafe extern "C" fn(*mut c_void, *mut c_char, i32) -> bool>,
+    gui_ui_checkbox_fn:
+        Option<unsafe extern "C" fn(*mut c_void, *const c_char, *mut bool) -> bool>,
     il2cpp_get_assembly_image_fn: Option<unsafe extern "C" fn(*const c_char) -> *const c_void>,
     il2cpp_get_class_fn:
         Option<unsafe extern "C" fn(*const c_void, *const c_char, *const c_char) -> *mut c_void>,
@@ -1327,6 +1330,9 @@ struct PluginConfig {
     push_interval_secs: u64, // default: 1
     push_enabled: bool,      // default: true
     http_enabled: bool,      // default: true
+    auto_upload_enabled: bool, // default: false (GUI 开关)
+    relay_url: String,         // GUI 预填中继地址
+    relay_secret: String,      // GUI 输入口令, 不硬编码
 }
 
 impl PluginConfig {
@@ -1338,6 +1344,9 @@ impl PluginConfig {
             push_interval_secs: 5,
             push_enabled: true,
             http_enabled: true,
+            auto_upload_enabled: false,
+            relay_url: crate::auto_upload::DEFAULT_RELAY.to_string(),
+            relay_secret: String::new(),
         }
     }
 
@@ -1389,6 +1398,18 @@ impl PluginConfig {
                         cfg.http_enabled = v == "true";
                         changed = true;
                     }
+                    "auto_upload_enabled" => {
+                        cfg.auto_upload_enabled = v == "true";
+                        changed = true;
+                    }
+                    "relay_url" => {
+                        cfg.relay_url = v.to_string();
+                        changed = true;
+                    }
+                    "relay_secret" => {
+                        cfg.relay_secret = v.to_string();
+                        changed = true;
+                    }
                     _ => {}
                 }
             }
@@ -1402,13 +1423,16 @@ impl PluginConfig {
 
     fn to_json(&self) -> String {
         format!(
-            r#"{{"push_host":"{}","push_port":{},"http_port":{},"push_interval_secs":{},"push_enabled":{},"http_enabled":{}}}"#,
+            r#"{{"push_host":"{}","push_port":{},"http_port":{},"push_interval_secs":{},"push_enabled":{},"http_enabled":{},"auto_upload_enabled":{},"relay_url":"{}","relay_secret_set":{}}}"#,
             self.push_host,
             self.push_port,
             self.http_port,
             self.push_interval_secs,
             self.push_enabled,
-            self.http_enabled
+            self.http_enabled,
+            self.auto_upload_enabled,
+            self.relay_url,
+            !self.relay_secret.is_empty()
         )
     }
 }
@@ -1420,15 +1444,29 @@ static mut GUI_HOST_BUF: [u8; 64] = [0u8; 64]; // push_host input buffer
 static mut GUI_HOST_BUF_LEN: i32 = 0;
 static mut GUI_PORT_BUF: [u8; 8] = [0u8; 8]; // push_port input buffer
 static mut GUI_PORT_BUF_LEN: i32 = 0;
+static mut GUI_RELAY_BUF: [u8; 128] = [0u8; 128];
+static mut GUI_RELAY_BUF_LEN: i32 = 0;
+static mut GUI_SECRET_BUF: [u8; 128] = [0u8; 128];
+static mut GUI_SECRET_BUF_LEN: i32 = 0;
 
 unsafe fn get_config() -> &'static PluginConfig {
     if PLUGIN_CONFIG.is_none() {
-        PLUGIN_CONFIG = Some(PluginConfig::defaults());
+        let mut cfg = PluginConfig::defaults();
+        let up = crate::auto_upload::load();
+        cfg.auto_upload_enabled = up.enabled;
+        cfg.relay_url = up.relay;
+        cfg.relay_secret = up.secret;
+        PLUGIN_CONFIG = Some(cfg);
     }
     PLUGIN_CONFIG.as_ref().unwrap()
 }
 
 unsafe fn update_config(new_cfg: PluginConfig) {
+    crate::auto_upload::save(&crate::auto_upload::UploadCfg {
+        enabled: new_cfg.auto_upload_enabled,
+        relay: new_cfg.relay_url.clone(),
+        secret: new_cfg.relay_secret.clone(),
+    });
     PLUGIN_CONFIG = Some(new_cfg);
 }
 
@@ -13626,6 +13664,76 @@ extern "C" fn on_menu_section(ui: *mut c_void, _userdata: *mut c_void) {
                     }
                 }
             }
+            // ★ Auto Upload (GUI 设置): 开关 + 中继地址 + 上传口令, 改动即落盘
+            if let Some(f) = api.gui_ui_separator_fn { f(ui); }
+            if let Some(f) = api.gui_ui_label_fn {
+                f(ui, to_cstr("Auto Upload (race packs to relay):").as_ptr());
+            }
+            unsafe {
+                let rb = cfg.relay_url.as_bytes();
+                let rl = rb.len().min(127);
+                if GUI_RELAY_BUF_LEN == 0 && rl > 0 {
+                    GUI_RELAY_BUF[..rl].copy_from_slice(&rb[..rl]);
+                    GUI_RELAY_BUF[rl] = 0;
+                    GUI_RELAY_BUF_LEN = rl as i32;
+                }
+                let sb = cfg.relay_secret.as_bytes();
+                let sl = sb.len().min(127);
+                if GUI_SECRET_BUF_LEN == 0 && sl > 0 {
+                    GUI_SECRET_BUF[..sl].copy_from_slice(&sb[..sl]);
+                    GUI_SECRET_BUF[sl] = 0;
+                    GUI_SECRET_BUF_LEN = sl as i32;
+                }
+            }
+            if let Some(f) = api.gui_ui_checkbox_fn {
+                let mut enabled = cfg.auto_upload_enabled;
+                if f(ui, to_cstr("Auto Upload").as_ptr(), &mut enabled) {
+                    let mut new_cfg = get_config().clone();
+                    new_cfg.auto_upload_enabled = enabled;
+                    update_config(new_cfg);
+                    ura_log(3, &format!("Config updated: auto_upload_enabled={}", enabled));
+                }
+            }
+            if let Some(f) = api.gui_ui_label_fn {
+                f(ui, to_cstr("Relay URL:").as_ptr());
+            }
+            if let Some(f) = api.gui_ui_text_edit_singleline_fn {
+                if f(ui, unsafe { GUI_RELAY_BUF.as_mut_ptr() as *mut c_char }, 128) {
+                    unsafe {
+                        let mut len = 0;
+                        while len < 128 && GUI_RELAY_BUF[len] != 0 { len += 1; }
+                        GUI_RELAY_BUF_LEN = len as i32;
+                        if let Ok(s) = std::str::from_utf8(&GUI_RELAY_BUF[..len]) {
+                            let trimmed = s.trim();
+                            if trimmed.starts_with("https://") {
+                                let mut new_cfg = get_config().clone();
+                                new_cfg.relay_url = trimmed.trim_end_matches('/').to_string();
+                                update_config(new_cfg);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(f) = api.gui_ui_label_fn {
+                f(ui, to_cstr("Upload Secret:").as_ptr());
+            }
+            if let Some(f) = api.gui_ui_text_edit_singleline_fn {
+                if f(ui, unsafe { GUI_SECRET_BUF.as_mut_ptr() as *mut c_char }, 128) {
+                    unsafe {
+                        let mut len = 0;
+                        while len < 128 && GUI_SECRET_BUF[len] != 0 { len += 1; }
+                        GUI_SECRET_BUF_LEN = len as i32;
+                        if let Ok(s) = std::str::from_utf8(&GUI_SECRET_BUF[..len]) {
+                            let mut new_cfg = get_config().clone();
+                            new_cfg.relay_secret = s.trim().to_string();
+                            update_config(new_cfg);
+                        }
+                    }
+                }
+            }
+            if let Some(f) = api.gui_ui_label_fn {
+                f(ui, to_cstr(&crate::auto_upload::status_line()).as_ptr());
+            }
         }
     }
 }
@@ -13689,6 +13797,10 @@ unsafe fn resolve_api(get_api: extern "C" fn(*const c_char) -> *mut c_void) -> A
         gui_ui_separator_fn: try_api!(
             "gui_ui_separator",
             unsafe extern "C" fn(*mut c_void) -> bool
+        ),
+        gui_ui_checkbox_fn: try_api!(
+            "gui_ui_checkbox",
+            unsafe extern "C" fn(*mut c_void, *const c_char, *mut bool) -> bool
         ),
         gui_ui_text_edit_singleline_fn: try_api!(
             "gui_ui_text_edit_singleline",
@@ -13877,6 +13989,7 @@ pub unsafe extern "C" fn hachimi_init_v3(
     }
 
     boot_trace("before_http");
+    crate::auto_upload::init_once();
     start_http_server();
     boot_trace("http_started");
     start_auto_update_thread();
