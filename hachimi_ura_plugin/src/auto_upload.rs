@@ -22,6 +22,8 @@ pub const DEFAULT_RELAY: &str = "https://uma-race-relay.1421506586.workers.dev";
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 static STATUS: Mutex<String> = Mutex::new(String::new());
+// GUI 与后台线程共享的内存配置：落盘失败（存储权限）时开关仍即时生效，状态行与勾选一致。
+static CURRENT: Mutex<Option<UploadCfg>> = Mutex::new(None);
 
 #[derive(Clone)]
 pub struct UploadCfg {
@@ -70,6 +72,9 @@ fn esc(s: &str) -> String {
 
 /// so 启动/GUI 首帧读配置；文件不存在返回默认（关、预填中继、口令空）。
 pub fn load() -> UploadCfg {
+    if let Ok(g) = CURRENT.lock() {
+        if let Some(c) = g.as_ref() { return c.clone(); }
+    }
     let mut cfg = UploadCfg::default();
     if let Ok(text) = std::fs::read_to_string(CFG_PATH) {
         if let Some(v) = json_bool(&text, "auto_upload_enabled") { cfg.enabled = v; }
@@ -78,11 +83,17 @@ pub fn load() -> UploadCfg {
         }
         if let Some(v) = json_str(&text, "relay_secret") { cfg.secret = v; }
     }
+    if let Ok(mut g) = CURRENT.lock() { *g = Some(cfg.clone()); }
     cfg
 }
 
 /// GUI 改动落盘（与 PluginConfig 同文件，保留其它字段由调用方合并写入）。
 pub fn save(cfg: &UploadCfg) {
+    if let Ok(mut g) = CURRENT.lock() { *g = Some(cfg.clone()); }
+    set_status(if cfg.enabled {
+        if cfg.secret.is_empty() { "Auto Upload: on, secret empty".to_string() }
+        else { "Auto Upload: on".to_string() }
+    } else { "Auto Upload: off".to_string() });
     let _ = std::fs::create_dir_all("/sdcard/Download/uma_so");
     let body = format!(
         "{{\"auto_upload_enabled\":{},\"relay_url\":\"{}\",\"relay_secret\":\"{}\"}}\n",
@@ -114,7 +125,7 @@ pub fn init_once() {
                 if cfg.enabled { "on, secret empty" } else { "off" }
             ));
         }
-        std::thread::sleep(std::time::Duration::from_secs(10));
+        std::thread::sleep(std::time::Duration::from_secs(2));
     });
 }
 
