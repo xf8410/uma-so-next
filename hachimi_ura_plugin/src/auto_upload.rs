@@ -14,10 +14,11 @@ const CFG_PATH: &str = "/sdcard/Download/uma_so/plugin_config.json";
 const QUEUE: &str = "/sdcard/Download/uma_so/upload_queue";
 const DONE: &str = "/sdcard/Download/uma_so/upload_done";
 const STATE: &str = "/sdcard/Download/uma_so/upload_state.txt";
-const RACE_DIRS: [&str; 2] = [
-    "/sdcard/Android/data/jp.co.cygames.umamusume/files/hachimi/races",
-    "/sdcard/Download/uma_so/races",
-];
+fn race_dirs() -> Vec<PathBuf> {
+    let mut v = crate::race_capture::races_dir_candidates(Path::new("/sdcard"));
+    v.push(PathBuf::from("/sdcard/Android/data/jp.co.cygames.umamusume/files/hachimi/races"));
+    v
+}
 pub const DEFAULT_RELAY: &str = "https://uma-race-relay.1421506586.workers.dev";
 
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -148,15 +149,13 @@ fn scan_and_package() {
     let _ = std::fs::create_dir_all(QUEUE);
     let _ = std::fs::create_dir_all(DONE);
     let seen = seen_keys();
-    for base in RACE_DIRS {
-        let mut units: Vec<PathBuf> = vec![PathBuf::from(base)];
-        if let Ok(rd) = std::fs::read_dir(base) {
-            for e in rd.flatten() {
-                if e.path().is_dir() { units.push(e.path()); }
-            }
-        }
-        for unit in units {
-            let race = unit.join("race.json");
+    for base in race_dirs() {
+        let Ok(rd) = std::fs::read_dir(&base) else { continue };
+        for e in rd.flatten() {
+            let race = e.path();
+            let name = race.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            // race_capture 落盘名 "<stamp> race.json" + "<stamp>-hud.jsonl"（平铺）
+            if !name.ends_with(" race.json") && name != "race.json" { continue; }
             let Ok(meta) = std::fs::metadata(&race) else { continue };
             let mtime = meta.modified().ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -168,13 +167,9 @@ fn scan_and_package() {
             let key = format!("{}|{}|{}", race.display(), meta.len(), mtime);
             if seen.iter().any(|k| k == &key) { continue; }
             let mut files = vec![("race.json".to_string(), race.clone())];
-            let hud = unit.join("hud.jsonl");
+            let hud = race.with_file_name(name.replace(" race.json", "-hud.jsonl"));
             if hud.exists() { files.push(("hud.jsonl".to_string(), hud)); }
-            let stamp = mtime;
-            let unit_name = unit.file_name().and_then(|n| n.to_str()).unwrap_or("races")
-                .chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-                .collect::<String>();
-            let zip_name = format!("race-{}-{}.zip", stamp, unit_name);
+            let zip_name = format!("race-{}.zip", mtime);
             let zip_path = Path::new(QUEUE).join(&zip_name);
             if write_stored_zip(&zip_path, &files).is_ok() {
                 mark_seen(&key);

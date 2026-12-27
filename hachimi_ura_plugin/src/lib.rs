@@ -1593,7 +1593,12 @@ unsafe fn update_config(new_cfg: PluginConfig) {
         relay: new_cfg.relay_url.clone(),
         secret: new_cfg.relay_secret.clone(),
     });
+    let upload_on = new_cfg.auto_upload_enabled;
     PLUGIN_CONFIG = Some(new_cfg);
+    if upload_on {
+        // Auto Upload 开 = 赛道采集开（capture 模式），免单独网页开关
+        let _ = crate::race_capture::web_enable_capture();
+    }
 }
 
 // ★ Training log (v3.7.9): auto-record snapshots from /data and /scenario
