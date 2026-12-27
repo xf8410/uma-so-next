@@ -1,0 +1,262 @@
+# build-unified-so 失败自诊 sha=f4b25eb6 2026-12-24T18:43:58Z
+features=--features matsuri gate_mode=strict
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: x86_64-unknown-linux-gnu
+release: 1.97.1
+LLVM version: 22.1.6
+
+## error 块（每个带 12 行上下文）
+354:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+355-   --> src/lib.rs:927:21
+356-    |
+357-927 |         let tramp = interceptor_get_trampoline($name as usize);
+358-    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+359-...
+360-933 | speed_f32_hook!(playable_speed_hook);
+361-    | ------------------------------------ in this macro invocation
+362-    |
+363-    = note: consult the function's documentation for information on how to avoid undefined behavior
+364-    = note: this error originates in the macro `speed_f32_hook` (in Nightly builds, run with -Z macro-backtrace for more info)
+365-
+366:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+367-   --> src/lib.rs:927:21
+368-    |
+369-927 |         let tramp = interceptor_get_trampoline($name as usize);
+370-    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+371-...
+372-934 | speed_f32_hook!(minimum_speed_hook);
+373-    | ----------------------------------- in this macro invocation
+374-    |
+375-    = note: consult the function's documentation for information on how to avoid undefined behavior
+376-    = note: this error originates in the macro `speed_f32_hook` (in Nightly builds, run with -Z macro-backtrace for more info)
+377-
+378:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+379-   --> src/lib.rs:927:21
+380-    |
+381-927 |         let tramp = interceptor_get_trampoline($name as usize);
+382-    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+383-...
+384-935 | speed_f32_hook!(cutin_speed_hook);
+385-    | --------------------------------- in this macro invocation
+386-    |
+387-    = note: consult the function's documentation for information on how to avoid undefined behavior
+388-    = note: this error originates in the macro `speed_f32_hook` (in Nightly builds, run with -Z macro-backtrace for more info)
+389-
+390:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+391-   --> src/lib.rs:927:21
+392-    |
+393-927 |         let tramp = interceptor_get_trampoline($name as usize);
+394-    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+395-...
+396-936 | speed_f32_hook!(model_speed_hook);
+397-    | --------------------------------- in this macro invocation
+398-    |
+399-    = note: consult the function's documentation for information on how to avoid undefined behavior
+400-    = note: this error originates in the macro `speed_f32_hook` (in Nightly builds, run with -Z macro-backtrace for more info)
+401-
+402:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+403-   --> src/lib.rs:951:21
+404-    |
+405-951 |         let tramp = interceptor_get_trampoline($name as usize);
+406-    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+407-...
+408-958 | cyspring_hook!(cyspring_updater_hook);
+409-    | ------------------------------------- in this macro invocation
+410-    |
+411-    = note: consult the function's documentation for information on how to avoid undefined behavior
+412-    = note: this error originates in the macro `cyspring_hook` (in Nightly builds, run with -Z macro-backtrace for more info)
+413-
+414:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+415-   --> src/lib.rs:951:21
+416-    |
+417-951 |         let tramp = interceptor_get_trampoline($name as usize);
+418-    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+419-...
+420-959 | cyspring_hook!(cyspring_controller_hook);
+421-    | ---------------------------------------- in this macro invocation
+422-    |
+423-    = note: consult the function's documentation for information on how to avoid undefined behavior
+424-    = note: this error originates in the macro `cyspring_hook` (in Nightly builds, run with -Z macro-backtrace for more info)
+425-
+426:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+427-   --> src/lib.rs:970:21
+428-    |
+429-970 |         let tramp = interceptor_get_trampoline($name as usize);
+430-    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+431-...
+432-976 | lipsync_hook!(lipsync_hook_fn);
+433-    | ------------------------------ in this macro invocation
+434-    |
+435-    = note: consult the function's documentation for information on how to avoid undefined behavior
+436-    = note: this error originates in the macro `lipsync_hook` (in Nightly builds, run with -Z macro-backtrace for more info)
+437-
+438:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+439-   --> src/lib.rs:970:21
+440-    |
+441-970 |         let tramp = interceptor_get_trampoline($name as usize);
+442-    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+443-...
+444-977 | lipsync_hook!(mini_lipsync_hook_fn);
+445-    | ----------------------------------- in this macro invocation
+446-    |
+447-    = note: consult the function's documentation for information on how to avoid undefined behavior
+448-    = note: this error originates in the macro `lipsync_hook` (in Nightly builds, run with -Z macro-backtrace for more info)
+449-
+450-warning: unused variable: `chara_id`
+--
+647:error: could not compile `hachimi_ura` (lib) due to 8 previous errors; 31 warnings emitted
+
+## error 行汇总
+354:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+366:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+378:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+390:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+402:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+414:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+426:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+438:error[E0133]: call to unsafe function `interceptor_get_trampoline` is unsafe and requires unsafe function or block
+647:error: could not compile `hachimi_ura` (lib) due to 8 previous errors; 31 warnings emitted
+
+## check 尾部 80
+19579 |                     unsafe {
+      |                     ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+     --> src/lib.rs:19604:37
+      |
+19371 |     unsafe {
+      |     ------ because it's nested under this `unsafe` block
+...
+19604 |                 let changed = f(ui, unsafe { GUI_PORT_BUF.as_mut_ptr() as *mut c_char }, 8);
+      |                                     ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+     --> src/lib.rs:19606:21
+      |
+19371 |     unsafe {
+      |     ------ because it's nested under this `unsafe` block
+...
+19606 |                     unsafe {
+      |                     ^^^^^^ unnecessary `unsafe` block
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:20288:9
+      |
+20288 |     let mut dream_overflow = false;
+      |         ----^^^^^^^^^^^^^^
+      |         |
+      |         help: remove this `mut`
+
+warning: value assigned to `min_level` is never read
+     --> src/lib.rs:20464:9
+      |
+20464 |         min_level = 0;
+      |         ^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:22988:20
+      |
+22988 |                 Ok(mut stmt) => stmt.column_names().iter().map(|s| s.to_string()).collect(),
+      |                    ----^^^^
+      |                    |
+      |                    help: remove this `mut`
+
+warning: unused variable: `total`
+     --> src/lib.rs:25344:9
+      |
+25344 |     let total = all.len();
+      |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_total`
+
+warning: value assigned to `all_events_count` is never read
+     --> src/lib.rs:28930:37
+      |
+28930 |       let mut all_events_count: i32 = 0;
+      |                                       ^ this value is reassigned later and never used
+...
+28969 | /             all_events_count = conn
+28970 | |                 .query_row("SELECT COUNT(*) FROM single_mode_story_data", [], |r| {
+28971 | |                     r.get(0)
+28972 | |                 })
+28973 | |                 .unwrap_or(0);
+      | |_____________________________- `all_events_count` is overwritten here before the previous value is read
+
+warning: unused variable: `ds_class`
+     --> src/lib.rs:29459:9
+      |
+29459 |     let ds_class = get_class_from_object(ds_obj);
+      |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_ds_class`
+
+warning: unused variable: `is_literal`
+     --> src/lib.rs:30483:13
+      |
+30483 |         let is_literal = match field_get_flags {
+      |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_is_literal`
+
+For more information about this error, try `rustc --explain E0133`.
+warning: `hachimi_ura` (lib) generated 31 warnings
+warning: hachimi_ura@3.32.13: SO embedded AI: umaai-matsuri=2ea4fecea772ca3f439fab07231ca7130baad5c3 umaai-next=2f34bbf46f89731404d7a78b5be5b154608b1ac3
+error: could not compile `hachimi_ura` (lib) due to 8 previous errors; 31 warnings emitted
+
+## build 尾部 80
+
+## 同名定义体检
+顶格定义共 492 个（fn/struct/enum/union），按名字去重后 492 个
+没有顶层同名定义 —— E0428/E0119 的重复定义风险为 0
+
+## 链
+        | ci_patch32: 已应用，跳过
+        | ci_patch33: 已应用，跳过
+        | ci_patch35: 已应用，跳过
+        | ci_patch36: 已应用，跳过
+        | ci_turn_journal: 已应用（检测到 JournalRow），跳过
+[  0.2s] ci_patch37.py      rc=0
+        | ::warning::ci_patch37: src/lib.rs:11116: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11164: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11194: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:29458: no immediately paired status statement; skipped
+        | ::warning::ci_patch37: src/lib.rs:29493: no immediately paired status statement; skipped
+[  0.1s] ci_patch39.py      rc=0
+        | ::warning::ci_patch39: worker closure matches=1
+        | ::warning::ci_patch39: worker loop matches=1
+        | ::warning::ci_patch39: idle branch matches=0
+        | ::warning::ci_patch39: mt_recompute [three arguments] matches=1
+        | ::warning::ci_patch39: identity gate [whole source] matches=1
+[  0.0s] ci_patch40.py      rc=0
+        |  27|                     d.chosen,
+        |  28|                     d.kind,
+        |  29|                     d.note.clone(),
+        |  30|                     d.action_desc.clone(),
+        | ===== END status_json =====
+[  0.0s] ci_patch41.py      rc=0
+        | ci_patch41: ['mod k_batch(+5)', 'dispatch branch']
+[  0.0s] ci_patch42.py      rc=0
+        | ci_patch42: handle_http 解析 full_uri 后 dispatch
+自检：11 条锚点全部命中
+
+总装完成：lib.rs 1302324 字节
+
+## 42
+  mod: 已挂上 mod unified_log;
+  install: 已插入函数开头
+  chain: 已插入函数末尾
+  heartbeat: 已插入 worker loop（502 个字符）
+patched src/lib.rs: 1279861 -> 1280689 bytes
+
+## 门禁
+
+## 43
+/home/runner/work/uma-so-next/uma-so-next/unified/ci_patch43.py:28: SyntaxWarning: "\|" is an invalid escape sequence. Such sequences will not work in the future. Did you mean "\\|"? A raw string is also an option.
+  | 3 | `    } else if path == "/" \|\| path == "/health" {` | 前面插 `/debug/unified` 分支 |
+  BUILD_ID: 已插入
+  端点分支: 已插入 /debug/unified
+  启动白名单: 已加 /debug/unified
+  端点总表: 已加 /debug/unified
+patched src/lib.rs: 1280689 -> 1281610 bytes
+
+## 44
+已应用
