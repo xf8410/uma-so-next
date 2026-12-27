@@ -1,0 +1,178 @@
+# build-unified-so 失败自诊 sha=d49720f7 2026-12-27T20:35:54Z
+features=--features matsuri gate_mode=strict
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: x86_64-unknown-linux-gnu
+release: 1.97.1
+LLVM version: 22.1.6
+
+## error 块（每个带 12 行上下文）
+302:error[E0433]: cannot find `race_capture` in `crate`
+303-  --> src/auto_upload.rs:18:24
+304-   |
+305-18 |     let mut v = crate::race_capture::races_dir_candidates(Path::new("/sdcard"));
+306-   |                        ^^^^^^^^^^^^ could not find `race_capture` in the crate root
+307-
+308:error[E0433]: cannot find `race_capture` in `crate`
+309-    --> src/lib.rs:1660:24
+310-     |
+311-1660 |         let _ = crate::race_capture::web_enable_capture();
+312-     |                        ^^^^^^^^^^^^ could not find `race_capture` in the crate root
+313-
+314-warning: unused doc comment
+315-     --> src/lib.rs:12435:5
+316-      |
+317-12435 |       /// ★ v3.24.14: position → bond_threshold from MasterDB unique_effect
+318-      |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+319-12436 | /     let mut bond_threshold_by_position: std::collections::HashMap<i32, i32> =
+320-12437 | |         std::collections::HashMap::new();
+--
+610:error: could not compile `hachimi_ura` (lib) due to 2 previous errors; 36 warnings emitted
+
+## error 行汇总
+302:error[E0433]: cannot find `race_capture` in `crate`
+308:error[E0433]: cannot find `race_capture` in `crate`
+610:error: could not compile `hachimi_ura` (lib) due to 2 previous errors; 36 warnings emitted
+
+## check 尾部 80
+19675 |                     unsafe {
+      |                     ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+     --> src/lib.rs:19694:26
+      |
+19388 |     unsafe {
+      |     ------ because it's nested under this `unsafe` block
+...
+19694 |                 if f(ui, unsafe { GUI_SECRET_BUF.as_mut_ptr() as *mut c_char }, 128) {
+      |                          ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+     --> src/lib.rs:19695:21
+      |
+19388 |     unsafe {
+      |     ------ because it's nested under this `unsafe` block
+...
+19695 |                     unsafe {
+      |                     ^^^^^^ unnecessary `unsafe` block
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:20380:9
+      |
+20380 |     let mut dream_overflow = false;
+      |         ----^^^^^^^^^^^^^^
+      |         |
+      |         help: remove this `mut`
+
+warning: value assigned to `min_level` is never read
+     --> src/lib.rs:20556:9
+      |
+20556 |         min_level = 0;
+      |         ^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+warning: variable does not need to be mutable
+     --> src/lib.rs:23080:20
+      |
+23080 |                 Ok(mut stmt) => stmt.column_names().iter().map(|s| s.to_string()).collect(),
+      |                    ----^^^^
+      |                    |
+      |                    help: remove this `mut`
+
+warning: unused variable: `total`
+     --> src/lib.rs:25436:9
+      |
+25436 |     let total = all.len();
+      |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_total`
+
+warning: value assigned to `all_events_count` is never read
+     --> src/lib.rs:29022:37
+      |
+29022 |       let mut all_events_count: i32 = 0;
+      |                                       ^ this value is reassigned later and never used
+...
+29061 | /             all_events_count = conn
+29062 | |                 .query_row("SELECT COUNT(*) FROM single_mode_story_data", [], |r| {
+29063 | |                     r.get(0)
+29064 | |                 })
+29065 | |                 .unwrap_or(0);
+      | |_____________________________- `all_events_count` is overwritten here before the previous value is read
+
+warning: unused variable: `ds_class`
+     --> src/lib.rs:29551:9
+      |
+29551 |     let ds_class = get_class_from_object(ds_obj);
+      |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_ds_class`
+
+warning: unused variable: `is_literal`
+     --> src/lib.rs:30575:13
+      |
+30575 |         let is_literal = match field_get_flags {
+      |             ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_is_literal`
+
+For more information about this error, try `rustc --explain E0433`.
+warning: `hachimi_ura` (lib) generated 36 warnings
+warning: hachimi_ura@3.32.17: SO embedded AI: umaai-matsuri=2ea4fecea772ca3f439fab07231ca7130baad5c3 umaai-next=2f34bbf46f89731404d7a78b5be5b154608b1ac3
+error: could not compile `hachimi_ura` (lib) due to 2 previous errors; 36 warnings emitted
+
+## build 尾部 80
+
+## 同名定义体检
+顶格定义共 493 个（fn/struct/enum/union），按名字去重后 493 个
+没有顶层同名定义 —— E0428/E0119 的重复定义风险为 0
+
+## 链
+        | ci_patch32: 已应用，跳过
+        | ci_patch33: 已应用，跳过
+        | ci_patch35: 已应用，跳过
+        | ci_patch36: 已应用，跳过
+        | ci_turn_journal: 已应用（检测到 JournalRow），跳过
+[  0.2s] ci_patch37.py      rc=0
+        | ::warning::ci_patch37: src/lib.rs:11142: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11190: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:11220: unexpected format arguments; skipped
+        | ::warning::ci_patch37: src/lib.rs:29550: no immediately paired status statement; skipped
+        | ::warning::ci_patch37: src/lib.rs:29585: no immediately paired status statement; skipped
+[  0.1s] ci_patch39.py      rc=0
+        | ::warning::ci_patch39: worker closure matches=1
+        | ::warning::ci_patch39: worker loop matches=1
+        | ::warning::ci_patch39: idle branch matches=0
+        | ::warning::ci_patch39: mt_recompute [three arguments] matches=1
+        | ::warning::ci_patch39: identity gate [whole source] matches=1
+[  0.0s] ci_patch40.py      rc=0
+        |  27|                     d.chosen,
+        |  28|                     d.kind,
+        |  29|                     d.note.clone(),
+        |  30|                     d.action_desc.clone(),
+        | ===== END status_json =====
+[  0.0s] ci_patch41.py      rc=0
+        | ci_patch41: ['mod k_batch(+5)', 'dispatch branch']
+[  0.0s] ci_patch42.py      rc=0
+        | ci_patch42: handle_http 解析 full_uri 后 dispatch
+自检：11 条锚点全部命中
+
+总装完成：lib.rs 1310637 字节
+
+## 42
+  mod: 已挂上 mod unified_log;
+  install: 已插入函数开头
+  chain: 已插入函数末尾
+  heartbeat: 已插入 worker loop（502 个字符）
+patched src/lib.rs: 1286903 -> 1287731 bytes
+
+## 门禁
+
+## 43
+/home/runner/work/uma-so-next/uma-so-next/unified/ci_patch43.py:28: SyntaxWarning: "\|" is an invalid escape sequence. Such sequences will not work in the future. Did you mean "\\|"? A raw string is also an option.
+  | 3 | `    } else if path == "/" \|\| path == "/health" {` | 前面插 `/debug/unified` 分支 |
+  BUILD_ID: 已插入
+  端点分支: 已插入 /debug/unified
+  启动白名单: 已加 /debug/unified
+  端点总表: 已加 /debug/unified
+patched src/lib.rs: 1287731 -> 1288652 bytes
+
+## 44
+已应用
