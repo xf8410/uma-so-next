@@ -2,12 +2,13 @@
 > 补入 `hlpatch@v3.28.2-recovery.3` 的 K 批次数据面（继承 / 因子 / 落盘 / 内省），
 > 编译验证通过后转私有。AI 侧由 omakase + `matsuri_bridge` 接管，不移植旧 AI 端点。
 >
-> **当前版本：3.33.1**。版本号只在 `hachimi_ura_plugin/Cargo.toml` 写一次，
+> **当前版本：3.33.2**。版本号只在 `hachimi_ura_plugin/Cargo.toml` 写一次，
 > 升版跑 `python3 tools/version.py bump minor`；CI 校验清单 / README / tag 三处一致。
 >
 > 新增内容：`hachimi_ura_plugin/src/k_batch.rs`（+5 个支撑模块）、`ci_patch41.py`（单点注入）。
 > 3.33.0：AI 引擎升到 umaai-matsuri 0.4.1；omakase `GetBaseWeight` 仍由 Matsuri 决策接管全部 15 槽（5 训练 / 5 稽古 / 休息 / 友人出行 / 普通外出 / 保健室 / 比赛），新增嵌入 APEX/D-ARC 蒸馏与教诲头权重、`cardSkillPool.json` 技能池。见 `docs/AI_ENGINE.md`。未真机验证，别用主号。
 > 3.33.1：修复 `/il2cpp/classes` 全量枚举对每个类调用 `get_singleton`（Hachimi `il2cpp_get_singleton_like_instance`）导致日服 2.34.0 在 `ura-http-1` 线程空指针闪退；单例探测仍走 `/singletons` 固定类列表。未真机验证，别用主号。
+> 3.33.2：恢复在线 AI 搜索的 Matsuri 完整版默认：search_n 8192、group_size 1024、threads 自动、advice/event 搜索开启、wait 预算 60000ms（原 128/32/4/false/false/1500ms 的轻量默认）。8192 搜索会明显变慢；可用 `ai_search.txt` 降配。未真机验证，别用主号。
 > 3.32.14：加速接线修正（ura_speed_v3，默认关）。剧情真入口改钩 `StoryTimelineController.GetTimeScaleByHighSpeedType(bool,bool)`，删 StoryView 死钩与 `GetHighSpeedPlayDuration` 死钩（旧时长文件退役，duration3f 端点 deprecated）；全部 TimeScale 改官方值乘系数 `min(10,max(orig,orig*k))` 不常数替换，`speed_x.txt` 语义改系数 k（默认 1.5 安全档、阶梯 1.5→2→3、钳 [1,4]，旧文件写 5/10 须重写）；新增 Tag 训练两类 `get_MotionSpeed` 乘系数；DOTween 全局单独钳顶 2、慢动作 0.2 不冲、500ms watcher 重写防协程/重置写回。见 `docs/SPEED.md`。未真机验证，别用主号。
 > 3.32.13：事件奖励运行时采集 `event_reward.rs` + `ci_patch47_event_reward.py`，`/event-reward-on` 独立开关（默认关）双写 hachimi/event-reward + Download/uma_so/event-reward，每事件一文件记全部选项 display_id/effect_values 原样，语义离线对账不猜，见 `docs/EVENT-REWARD.md`。未真机验证，别用主号。
 > 3.32.11：UAF（scenario 7）育成帧生产者 `uaf_frame.rs` + `ci_patch45.py`，`/uaf-on` 独立开关双写 hachimi/uaf + Download/uma_so/uaf，首帧对账补齐人头/Buff/凉花/rankGain 映射、raw_scenario 保留，见 `docs/UAF-FRAME.md`。未真机验证，别用主号。

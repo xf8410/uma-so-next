@@ -38,11 +38,13 @@ const ADVICE_HEAD_DARC_CFG: &str = include_str!("../../vendor/matsuri/data/advic
 /// 引擎配置模板（sim / search / record / output；uma / cards / seed 运行时覆盖）
 const AI_CFG: &str = include_str!("../../vendor/matsuri/data/ai_config.toml");
 
-// Android 端默认轻量 MCTS 搜索参数（兼顾前瞻提分与真机/模拟器流畅度；教诲/事件默认 false 保持 <3ms）
-const DEFAULT_SEARCH_N: usize = 128;
-const DEFAULT_GROUP_SIZE: usize = 32;
-const DEFAULT_SEARCH_THREADS: usize = 4;
-const DEFAULT_WAIT_BUDGET_MS: u64 = 1500;
+// 与 umaai-matsuri 0.4.1 完整默认对齐（matsuri_config [search] / ai_config [search]）：
+// search_n=8192、group_size=1024、threads=0 自动、advice/event 搜索开启。
+// 8192 搜索会明显变慢；wait 预算留足，必要时可用 ai_search.txt 调低。
+const DEFAULT_SEARCH_N: usize = 8192;
+const DEFAULT_GROUP_SIZE: usize = 1024;
+const DEFAULT_SEARCH_THREADS: usize = 0;
+const DEFAULT_WAIT_BUDGET_MS: u64 = 60000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SearchRuntimeCfg {
@@ -68,8 +70,8 @@ impl Default for SearchRuntimeCfg {
             wait_ms: DEFAULT_WAIT_BUDGET_MS,
             enabled: true,
             observe_only: false,
-            advice_search: false,
-            event_search: false,
+            advice_search: true,
+            event_search: true,
             extra_count: None,
         }
     }
@@ -174,11 +176,11 @@ pub fn load_search_runtime_cfg() -> SearchRuntimeCfg {
             }
         } else if k.eq_ignore_ascii_case("threads") {
             if let Ok(t) = v.parse::<usize>() {
-                cfg.threads = t.clamp(1, 12);
+                cfg.threads = if t == 0 { 0 } else { t.clamp(1, 12) };
             }
         } else if k.eq_ignore_ascii_case("wait_ms") {
             if let Ok(ms) = v.parse::<u64>() {
-                cfg.wait_ms = ms.clamp(100, 15000);
+                cfg.wait_ms = ms.clamp(100, 120000);
             }
         } else if k.eq_ignore_ascii_case("advice_search") {
             if let Some(b) = parse_bool(v) {
@@ -407,7 +409,8 @@ fn ensure_rayon_pool(threads: usize) -> usize {
         let avail = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4);
-        let n = threads.min(avail).clamp(1, 12);
+        let n = if threads == 0 { avail } else { threads.min(avail) };
+        let n = n.clamp(1, 12);
         let _ = rayon::ThreadPoolBuilder::new()
             .num_threads(n)
             .stack_size(4 * 1024 * 1024)
