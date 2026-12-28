@@ -24187,12 +24187,14 @@ unsafe fn il2cpp_search_classes(keyword: &str) -> String {
         // 获取该类的字段数量，帮助判断类大小
         let fields = collect_all_fields(cls);
         let field_count = fields.len();
-        // 检查是否有单例
-        let has_singleton = !get_singleton(cls).is_null();
-
+        // 不要在这里调用 get_singleton(cls)：
+        // il2cpp_get_singleton_like_instance（Hachimi API）在 2.34.0 (722) 上
+        // 对任意类枚举时会空指针崩溃（2026-12-28，/il2cpp/classes 全量枚举，
+        // 线程 ura-http-1，SIGSEGV at 0x10）。单例探测请只走 /singletons
+        // 的固定 KNOWN_CLASSES 列表；这里只输出类名和字段数。
         results.push(format!(
-            r#"{{"ns":"{}","name":"{}","fields":{},"singleton":{}}}"#,
-            namespace, name, field_count, has_singleton
+            r#"{{"ns":"{}","name":"{}","fields":{}}}"#,
+            namespace, name, field_count
         ));
     }
 
