@@ -20,7 +20,7 @@ ROOT = HERE.parent / 'vendor' / 'matsuri'
 DATA = HERE.parent / 'vendor' / 'gamedata'
 
 # 本地手跑时的兜底值；CI 用 env 覆盖。改这里之前先改 workflow 的 MATSURI_REV。
-DEFAULT_PIN = '2ea4fecea772ca3f439fab07231ca7130baad5c3'
+DEFAULT_PIN = '8a168395849a14c0a198d23142d45cdebee95d04'
 PIN = os.environ.get('MATSURI_REV', DEFAULT_PIN)
 
 
