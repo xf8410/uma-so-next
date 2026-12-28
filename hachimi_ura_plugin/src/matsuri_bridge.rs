@@ -27,12 +27,14 @@ pub const DATA_ROOT: &str =
 pub const SEARCH_CFG_PATH: &str =
     "/sdcard/Android/data/jp.co.cygames.umamusume/files/uma_so/ai_search.txt";
 
-/// 剧本资产文件（`MatsuriData::parse` 的输入，随 so 内嵌）
-const SCENARIO_ASSET: &str = include_str!("../../vendor/matsuri/data/scenario_matsuri.json");
 /// 剧本配置（融合预设 / 卡组档位，随 so 内嵌）
 const MATSURI_CFG: &str = include_str!("../../vendor/matsuri/data/matsuri_config.toml");
-/// 搜索蒸馏权重（与手写/rollout 教师配套的残差策略，随 so 内嵌）
-const DISTILLED_CFG: &str = include_str!("../../vendor/matsuri/data/distilled.toml");
+/// 搜索蒸馏权重（默认 APEX 生产方案；D-ARC 为关闭 APEX 后的备选方案）
+const DISTILLED_CFG: &str = include_str!("../../vendor/matsuri/data/distilled_apex.toml");
+const DISTILLED_DARC_CFG: &str = include_str!("../../vendor/matsuri/data/distilled_darc.toml");
+/// 教诲宏观排序头权重（按搜索方案选择 APEX / D-ARC）
+const ADVICE_HEAD_APEX_CFG: &str = include_str!("../../vendor/matsuri/data/advice_head_apex.toml");
+const ADVICE_HEAD_DARC_CFG: &str = include_str!("../../vendor/matsuri/data/advice_head_darc.toml");
 /// 引擎配置模板（sim / search / record / output；uma / cards / seed 运行时覆盖）
 const AI_CFG: &str = include_str!("../../vendor/matsuri/data/ai_config.toml");
 
@@ -415,7 +417,7 @@ fn ensure_rayon_pool(threads: usize) -> usize {
     })
 }
 
-/// 内嵌的 6 张引擎表（CI 生成到 vendor/gamedata/）
+/// 内嵌的 6 张引擎表（CI 生成到 vendor/gamedata/）+ 剧本资产（数据根直接载入）
 const EMBEDDED_GAMEDATA: &[(&str, &str)] = &[
     ("constants.json", include_str!("../../vendor/gamedata/constants.json")),
     ("umaDB.json", include_str!("../../vendor/gamedata/umaDB.json")),
@@ -423,6 +425,8 @@ const EMBEDDED_GAMEDATA: &[(&str, &str)] = &[
     ("events.json", include_str!("../../vendor/gamedata/events.json")),
     ("text_data_dict.json", include_str!("../../vendor/gamedata/text_data_dict.json")),
     ("manifest.json", include_str!("../../vendor/gamedata/manifest.json")),
+    ("scenario_matsuri.json", include_str!("../../vendor/matsuri/data/scenario_matsuri.json")),
+    ("cardSkillPool.json", include_str!("../../vendor/matsuri/data/cardSkillPool.json")),
 ];
 
 /// 把内嵌资产完整且原子地展开到运行时目录（逐文件全字节比对，防止同长度旧文件不更新）
@@ -496,18 +500,38 @@ pub fn init(uma: u32, cards: &[u32], seed: u64) -> Result<(), String> {
     let active_threads = ensure_rayon_pool(rt_cfg.threads);
     rt_cfg.threads = active_threads;
 
-    let data =
-        MatsuriData::parse(SCENARIO_ASSET).map_err(|e| format!("MatsuriData::parse: {e}"))?;
+    // 0.4.x 起技能估值需要 cardSkillPool.json；资产由 ensure_assets 落到数据根后整目录载入。
+    let data = MatsuriData::load(DATA_ROOT).map_err(|e| format!("MatsuriData::load: {e}"))?;
     let mut mat_cfg = MatsuriConfig::parse(MATSURI_CFG, None)
         .map_err(|e| format!("MatsuriConfig::parse: {e}"))?;
 
     let distilled_loaded = match toml::from_str(DISTILLED_CFG) {
         Ok(policy) => {
-            mat_cfg.distilled = Some(policy);
+            let policy: matsuri_core::DistilledPolicy = policy;
+            mat_cfg.distilled = Some(std::sync::Arc::new(policy));
             true
         }
         Err(_) => false,
     };
+    let distilled_loaded = if mat_cfg.search.apex.is_enabled() {
+        distilled_loaded
+    } else {
+        match matsuri_core::DistilledPolicy::parse_toml(DISTILLED_DARC_CFG) {
+            Ok(policy) => {
+                mat_cfg.distilled = Some(std::sync::Arc::new(policy));
+                true
+            }
+            Err(_) => distilled_loaded,
+        }
+    };
+    let advice_head_src = if mat_cfg.search.apex.is_enabled() {
+        ADVICE_HEAD_APEX_CFG
+    } else {
+        ADVICE_HEAD_DARC_CFG
+    };
+    if let Ok(head) = matsuri_core::AdviceHead::parse_toml(advice_head_src) {
+        mat_cfg.advice_head = Some(std::sync::Arc::new(head));
+    }
 
     if let Some(ec) = rt_cfg.extra_count {
         mat_cfg.pre.inherit.extra_count = ec;

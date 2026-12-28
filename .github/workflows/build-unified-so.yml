@@ -56,8 +56,8 @@ jobs:
       # 上游 AI 引擎版本：与 build-so.yml 的 MATSURI_REV / UMAI_NEXT_REV 保持一致，
       # 升 AI 时两个 workflow 一起改。未锁 rev 时 --depth 1 会拉上游最新，
       # 2026-12-23 上游升 0.4.0 后本线 cargo check 直接红（build-so 因锁版仍绿）。
-      MATSURI_REV: 2ea4fecea772ca3f439fab07231ca7130baad5c3   # umaai-matsuri v0.3.0
-      UMAI_NEXT_REV: 2f34bbf46f89731404d7a78b5be5b154608b1ac3  # 对应 umaai_next 子模块
+      MATSURI_REV: 8a168395849a14c0a198d23142d45cdebee95d04   # umaai-matsuri v0.4.1
+      UMAI_NEXT_REV: 1c3e95ddcaea5459536d7b3a665f6a81d0ef827a  # 对应 umaai_next 子模块
       FEATURE_FLAG: ${{ inputs.matsuri == 'false' && '' || '--features matsuri' }}
       GATE_MODE: ${{ inputs.gate_mode || 'strict' }}
       FESTA: ${{ inputs.festa || 'true' }}
@@ -129,6 +129,10 @@ jobs:
               echo "::error::missing gamedata/$f"; exit 1
             fi
           done 2>&1 | tee -a /tmp/vendor.txt
+          for f in scenario_matsuri.json cardSkillPool.json distilled_apex.toml distilled_darc.toml \
+                   advice_head_apex.toml advice_head_darc.toml; do
+            test -s "vendor/matsuri/data/$f" || { echo "::error::missing matsuri/data/$f"; exit 1; }
+          done
           python3 hachimi_ura_plugin/patch_gamedata.py 2>&1 | tee -a /tmp/vendor.txt
           sed -i -E "s/(=[[:space:]]*\{ *workspace *= *true *), *default-features *= *false/\1/" \
             vendor/matsuri/umaai_next/crates/*/Cargo.toml || true
